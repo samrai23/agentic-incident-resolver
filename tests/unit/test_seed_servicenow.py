@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 
 import seed_servicenow
 from _lib.history import HistoryGenerator, write_outputs
-from incident_copilot.settings import load_settings
 from mocks.servicenow_mock.app import create_app
+from pipeline.settings import load_settings
 
 
 def test_history_round_trips_through_the_mock(tmp_path) -> None:

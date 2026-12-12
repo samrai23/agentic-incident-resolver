@@ -1,0 +1,27 @@
+# aiops-pipeline image (v3 docker/Dockerfile.pipeline): the online pipeline steps, the
+# poller and (phase 3+) the custom MCP servers. HolmesGPT joins in phase 5.
+# Layout: /app/pipeline (package), /app/mcp_servers, /app/config (config.yaml, logging.yaml).
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app
+
+# Dependencies first (cached layer): install the project's requirements from
+# pyproject.toml with an empty package, then drop the package itself.
+COPY pyproject.toml README.md LICENSE /tmp/build/
+RUN mkdir -p /tmp/build/pipeline && echo '__version__ = "0"' > /tmp/build/pipeline/__init__.py \
+ && pip install /tmp/build && pip uninstall -y incident-copilot && rm -rf /tmp/build
+
+WORKDIR /app
+COPY config/ /app/config/
+COPY pipeline/ /app/pipeline/
+COPY mcp_servers/ /app/mcp_servers/
+
+# Non-root user (the workflow pods also pin uid 10001).
+RUN useradd --uid 10001 --create-home appuser && mkdir -p /data /tmp/out && chown -R 10001 /data /tmp/out
+USER 10001
+
+CMD ["python", "-m", "pipeline.aiops_pipeline", "--help"]

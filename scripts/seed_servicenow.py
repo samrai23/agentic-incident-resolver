@@ -23,9 +23,9 @@ from pathlib import Path
 import httpx
 
 from _lib.paths import GENERATED
-from incident_copilot.clients.servicenow import HttpServiceNowClient
-from incident_copilot.models import SNIncidentCreate
-from incident_copilot.settings import MissingSettings, Settings, load_settings
+from pipeline.clients.servicenow import HttpServiceNowClient
+from pipeline.models import SNIncidentCreate
+from pipeline.settings import MissingSettings, Settings, load_settings
 
 DEFAULT_CSV = GENERATED / "servicenow_export.csv"
 BATCH = 50

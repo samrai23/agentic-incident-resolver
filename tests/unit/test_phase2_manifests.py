@@ -18,18 +18,18 @@ import yaml
 import render_k8s
 from _lib.catalog import ALL_SCENARIO_KEYS, CLIENTS
 from _lib.envfile import parse_env_file
-from incident_copilot.models import ArgoWorkflowFailureEvent
+from pipeline.models import ArgoWorkflowFailureEvent
 
 ROOT = Path(__file__).resolve().parents[2]
 PHASE2_FILES = [
-    "infra/k8s/aiops-namespace.yaml",
-    "infra/k8s/mocks.yaml",
-    "infra/k8s/poller.yaml",
-    "infra/k8s/secrets.template.yaml",
-    "infra/argo/events/eventbus.yaml",
-    "infra/argo/events/eventsource-newrelic.yaml",
-    "infra/argo/events/sensor-triage.yaml",
-    "infra/argo/workflow-templates/triage.yaml",
+    "k8s/serviceaccounts.yaml",
+    "k8s/mocks.yaml",
+    "k8s/poller.yaml",
+    "k8s/secrets-template.yaml",
+    "argo/eventbus.yaml",
+    "argo/eventsource.yaml",
+    "argo/sensor.yaml",
+    "argo/workflow-template.yaml",
 ]
 
 
@@ -46,7 +46,7 @@ def test_manifests_parse_and_leak_nothing(rel: str) -> None:
 
 
 def test_long_running_pods_are_hardened() -> None:
-    for rel in ("infra/k8s/mocks.yaml", "infra/k8s/poller.yaml"):
+    for rel in ("k8s/mocks.yaml", "k8s/poller.yaml"):
         for d in docs(rel):
             if d["kind"] != "Deployment":
                 continue
@@ -59,24 +59,24 @@ def test_long_running_pods_are_hardened() -> None:
             assert d["spec"]["strategy"]["type"] == "Recreate"  # SQLite on an RWO volume
 
 
-def test_poller_ships_scaled_to_zero_and_triage_has_deadline() -> None:
-    [deploy] = [d for d in docs("infra/k8s/poller.yaml") if d["kind"] == "Deployment"]
+def test_poller_ships_scaled_to_zero_and_pipeline_has_deadline() -> None:
+    [deploy] = [d for d in docs("k8s/poller.yaml") if d["kind"] == "Deployment"]
     assert deploy["spec"]["replicas"] == 0
-    [tpl] = docs("infra/argo/workflow-templates/triage.yaml")
+    [tpl] = docs("argo/workflow-template.yaml")
     assert tpl["spec"]["activeDeadlineSeconds"] <= 3600
     # init (artifact loader) and main containers must share one non-root uid
     assert tpl["spec"]["securityContext"]["runAsUser"] == 10001
     assert tpl["spec"]["securityContext"]["runAsNonRoot"] is True
     steps = [t["name"] for t in tpl["spec"]["templates"]]
-    assert steps == ["triage", "collect", "investigate", "publish"]
+    assert steps == ["pipeline", "parse-inc", "investigate", "merge-fanout"]
     for t in tpl["spec"]["templates"][1:]:
         assert t["retryStrategy"]["limit"] == "2"
         assert "exitCode) != 2" in t["retryStrategy"]["expression"]
 
 
 def test_sensor_rbac_is_create_only_in_aiops() -> None:
-    roles = {(d["kind"], d["metadata"]["name"]): d for d in docs("infra/k8s/aiops-namespace.yaml")}
-    submitter = roles[("Role", "triage-submitter")]
+    roles = {(d["kind"], d["metadata"]["name"]): d for d in docs("k8s/serviceaccounts.yaml")}
+    submitter = roles[("Role", "pipeline-submitter")]
     assert submitter["metadata"]["namespace"] == "aiops"
     assert submitter["rules"] == [
         {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["create", "get"]}
@@ -160,7 +160,7 @@ class _Recorder(BaseHTTPRequestHandler):
 
 @pytest.mark.parametrize("pipeline", ["sales-forecast", "promo-uplift"])
 def test_push_failure_event_script_sends_the_spec_event(pipeline: str) -> None:
-    [tpl] = docs(f"infra/argo/workflow-templates/{pipeline}.yaml")
+    [tpl] = docs(f"argo/pipelines/{pipeline}.yaml")
     templates = {t["name"]: t for t in tpl["spec"]["templates"]}
     handler = templates["exit-handler"]["steps"]
     assert [g[0]["name"] for g in handler] == ["record-failure", "push-failure-event"]
@@ -205,7 +205,7 @@ def test_push_failure_event_script_sends_the_spec_event(pipeline: str) -> None:
 
 
 def test_push_failure_event_fails_loudly_on_rejection() -> None:
-    [tpl] = docs("infra/argo/workflow-templates/sales-forecast.yaml")
+    [tpl] = docs("argo/pipelines/sales-forecast.yaml")
     push = next(t for t in tpl["spec"]["templates"] if t["name"] == "push-failure-event")
 
     class Reject(_Recorder):

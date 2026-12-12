@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """Render cluster manifests that depend on .env. Output goes to stdout for `kubectl apply -f -`.
 
-    python scripts/render_k8s.py secrets   # infra/k8s/secrets.template.yaml, all namespaces
-    python scripts/render_k8s.py sensor    # infra/argo/events/sensor-triage.yaml + secret
+    python scripts/render_k8s.py secrets   # k8s/secrets-template.yaml, all namespaces
+    python scripts/render_k8s.py sensor    # argo/sensor.yaml + secret
     python scripts/render_k8s.py all       # both, from one consistent set of values
 
 Mock-mode credentials that are empty or "change-me" in .env (webhook shared secret, mock
@@ -30,8 +30,8 @@ from _lib.paths import ROOT
 
 ENV_FILE = ROOT / ".env"
 EXAMPLE = ROOT / ".env.example"
-SECRETS_TEMPLATE = ROOT / "infra/k8s/secrets.template.yaml"
-SENSOR = ROOT / "infra/argo/events/sensor-triage.yaml"
+SECRETS_TEMPLATE = ROOT / "k8s/secrets-template.yaml"
+SENSOR = ROOT / "argo/sensor.yaml"
 PER_CLIENT_MARK = "# === per-client ==="
 PLACEHOLDERS = {"", "change-me"}
 

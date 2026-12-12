@@ -6,7 +6,7 @@
 
 ## 0. Rules for Claude Code
 
-1. **This file is the source of truth.** The user's "Architecture v3 (Dual-Path LLM Routing)" diagram is reference material. Section 2 lists every **intentional** difference from it; don't flag those again. For any **other** difference you notice, list it and ask the user before building.
+1. **This file is the source of truth.** The user's "Architecture v3 (Dual-Path LLM Routing)" diagram is reference material. Section 2 lists every **intentional** difference from it, and section 2a the later decision to follow the v3 build guide's names, layout and real services; don't flag those again. For any **other** difference you notice, list it and ask the user before building.
 2. **Build phase by phase (section 18).** Finish one phase, run its tests, show the result, and **stop for approval** before starting the next. Never generate all phases in one pass.
 3. **Verify at build time.** Library APIs, CLI flags, config formats, model names, container images and free-tier limits change. Before pinning or using any of them, check the current official docs or release page. Versions and names in this file are starting points, not facts.
 4. **It must actually work.** No stubs pretending to be features. If something can't be exercised locally (it needs an API key, or a real SaaS account), build it behind an interface, test it against the local mock, and say clearly what remains unverified.
@@ -56,6 +56,30 @@ Failures are **real**: they come from corrupted data, a broken deploy, an outage
 | Holmes RCA → FAISS rebuild directly | **Feedback via ServiceNow**: AI findings are written back as suggestions; only incidents a human **resolves** enter the next weekly index | stops unverified AI output from poisoning the knowledge base |
 | MR + JIRA in the roadmap's Phase 3 | **Built in Phase 6**, behind guardrails | part of the working project |
 | Vertex AI Vector Search (roadmap Phase 2) | **Not used** | not free; FAISS is enough at this scale |
+
+## 2a. v3 alignment decisions (user-approved 2026-12-12)
+
+The user supplied the v3 production build guide and asked to follow it wherever that is
+free. **This section overrides any conflicting detail elsewhere in this file** (names,
+paths, layout). Section 2 still applies, except where a row below changes it.
+
+| Topic | Decision |
+|---|---|
+| Real vs mock | **Real services wherever they are free**: New Relic free tier, ServiceNow PDI, GitHub, Slack, Gemini free tier. The mocks stay only as offline test doubles (unit/integration tests, no-account dev). GKE, GCS, Vertex AI, Teams and Spark stay replaced (they cost money or need paid accounts). |
+| Repo layout | v3 layout: `pipeline/` (package: `aiops_pipeline.py`, `steps/`, `models/dataclasses.py`, `clients/`, `evidence/`, …), `batch/` (notebooks), `mcp_servers/<name>/server.py`, `argo/`, `k8s/`, `docker/`, `notebooks/`, `config/`, `scripts/`, `tests/{unit,integration,fixtures}`. Plus `mocks/` and `sample-pipelines/`. |
+| Models | v3 names as **Pydantic** models: `IncidentContext` (`inc_id`, `workflow_run`, `namespace`, `team`, `short_desc`, `nr_alert_id`, `opened_at`, plus `nr_issue_id`, `client`, `pipeline`, `source`, `run_id`), `WorkflowFailure` (replaces `FailureEvidence`; adds `failed_step`, `failed_pod`, `traceback`, `error_lines`, `log_path`, `enriched_at`), `RCAResponse` (replaces `Diagnosis`; `root_cause`, `fix_steps`, `confidence`, `source_path`, `similar_incs`, `raw_llm_output`, `risk`, `data_quality_impact`, …). |
+| Pipeline steps | Modules `step0_parse_inc`, `step1_fetch_context`, `step2_rag_retrieve`, `step3_score_route`, `step4a_gemini`, `step4b_holmes`, `step5_merge_fanout`. Each runs as **its own Argo step** of WorkflowTemplate `aiops-incident-pipeline` (not one container), so steps retry independently and the routing branch is visible in the Argo UI. `pipeline/aiops_pipeline.py` chains the same steps in-process for local runs. |
+| Trigger names | EventSource `new-relic-webhook` (event `new-relic-alert`, path `/nr-alert`), Sensor `new-relic-sensor`, workflows `aiops-pipeline-<issueId>`, parameter `webhook-payload`. Exactly-once naming and anchored filters stay. |
+| Webhook payload | Adds the v3 sample's fields: `incidentId` (INC number when known; `incNumber` still accepted), `conditionName`, `alertPolicyId`. |
+| Config | `config/config.yaml` (non-secret tunables; every leaf is a Settings field) and `config/logging.yaml`. Precedence: env > `.env` > `config.yaml` > defaults. Secrets stay only in `.env`. |
+| Images/scripts | `docker/Dockerfile.pipeline` (`aiops-pipeline` image), `docker/Dockerfile.mcp-base` (if MCP servers need a separate image), `scripts/setup_dev_env.sh`, `scripts/build_push_images.sh` (kind load, or `--push` to a registry), `scripts/deploy_to_gke.sh` (documented path; not run, GKE costs money). |
+| MCP layer | **Kubernetes + Argo Workflows (A6):** off-the-shelf `containers/kubernetes-mcp-server` in read-only mode (pods, logs, events and Workflow objects) **plus** a custom read-only `argo_workflows_mcp` for what no existing server does (failed-node selection, S3 archive fallback). Custom servers keep v3 names: `historical_inc_mcp`, `data_quality_mcp`, `servicenow_mcp`, `log_mcp` (v3 "GCS Log MCP", on S3). Each server is its own Deployment. **MCP Inspector** runs in the cluster as the demo UI for every server. |
+| Data quality | DuckDB over the marts by default; an optional BigQuery-sandbox backend (free, no card) behind the same interface when the user provides a GCP project. |
+| Notebooks | v3 notebooks as thin, executed-in-tests wrappers over the package: `notebooks/{aiops_dev_setup,argo_failure_inspector,log_explorer,run_local}.ipynb`, `batch/{inc_pdf_parser,inc_enrichment,rag_index_builder}.ipynb` (phase 4). |
+
+v3 phase names map to this file's phases: v3 Phase 0 (batch/FAISS) = phase 4; v3 Phase 1
+(online pipeline) = phases 2, 3, 5, 6; v3 Phase 2 (MCP) = phases 3–6; v3 Phase 3 (deploy) =
+`scripts/deploy_to_gke.sh` + docs.
 
 ---
 

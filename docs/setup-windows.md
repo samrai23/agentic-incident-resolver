@@ -5,7 +5,7 @@ incident-copilot runs on Windows 10/11 through **Git Bash** (primary) or **WSL2 
 ## 1. Docker Desktop
 
 - Install Docker Desktop and make sure it is **running** ("Engine running" in the dashboard)
-  before any `make cluster-*` command. `infra/setup.sh` stops with a clear error if it isn't.
+  before any `make cluster-*` command. `scripts/setup_dev_env.sh` stops with a clear error if it isn't.
 - Give Docker at least 6–8 GB of memory (Settings → Resources). With everything up (Argo,
   Argo Events, SeaweedFS, mocks, the MCP pod and one pipeline), budget about 6–8 GB. `make cluster-up`
   prints a warning if Docker has less than 6 GiB.

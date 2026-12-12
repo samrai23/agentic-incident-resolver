@@ -1,0 +1,190 @@
+# monitoring: mock observability (New Relic-compatible) + mock ITSM (ServiceNow-compatible).
+# Both persist to SQLite on a PersistentVolumeClaim (kind's local-path "standard" class), so
+# issues and incidents survive pod restarts. Single writer per database → replicas: 1 and
+# strategy Recreate (an RWO volume can't be shared during a rolling update).
+#
+# Credentials come from Secrets rendered from .env by scripts/render_k8s.py.
+# Host ports (127.0.0.1 only, see k8s/kind-cluster.yaml):
+#   mock observability  http://localhost:9000   mock ITSM  http://localhost:9100
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    incident-copilot/role: monitoring
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mock-servicenow-data
+  namespace: monitoring
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mock-newrelic-data
+  namespace: monitoring
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-servicenow
+  namespace: monitoring
+  labels: { app: mock-servicenow }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: mock-servicenow }
+  template:
+    metadata:
+      labels: { app: mock-servicenow }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: mocks:dev
+          imagePullPolicy: IfNotPresent
+          command:
+            - uvicorn
+            - mocks.servicenow_mock.app:create_app
+            - --factory
+            - --host=0.0.0.0
+            - --port=8080
+            - --no-access-log
+          env:
+            - { name: MOCK_SN_DB, value: /data/servicenow.db }
+            - { name: MOCK_SN_CUSTOM_FIELDS, value: "true" }
+            - name: SERVICENOW_USER
+              valueFrom: { secretKeyRef: { name: mock-servicenow-secrets, key: SERVICENOW_USER } }
+            - name: SERVICENOW_PASSWORD
+              valueFrom: { secretKeyRef: { name: mock-servicenow-secrets, key: SERVICENOW_PASSWORD } }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: mock-servicenow-data }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-servicenow
+  namespace: monitoring
+spec:
+  type: NodePort
+  selector: { app: mock-servicenow }
+  ports:
+    - { name: http, port: 8080, targetPort: http, nodePort: 30910 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-newrelic
+  namespace: monitoring
+  labels: { app: mock-newrelic }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: mock-newrelic }
+  template:
+    metadata:
+      labels: { app: mock-newrelic }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: mocks:dev
+          imagePullPolicy: IfNotPresent
+          command:
+            - uvicorn
+            - mocks.newrelic_mock.app:create_app
+            - --factory
+            - --host=0.0.0.0
+            - --port=8080
+            - --no-access-log
+          env:
+            - { name: MOCK_NR_DB, value: /data/newrelic.db }
+            - { name: JSON_LOGS, value: "1" }
+            - { name: ITSM_UI_URL, value: "http://localhost:9100" }
+            - { name: WEBHOOK_URL, value: "http://new-relic-webhook-eventsource-svc.aiops.svc.cluster.local:12000/nr-alert" }
+          envFrom:
+            # NEW_RELIC_ACCOUNT_ID, SERVICENOW_INSTANCE_URL (mock ITSM or a PDI)
+            - configMapRef: { name: mock-newrelic-config }
+            # NEW_RELIC_LICENSE_KEY, NEW_RELIC_USER_KEY, WEBHOOK_SHARED_SECRET,
+            # SERVICENOW_USER, SERVICENOW_PASSWORD
+            - secretRef: { name: mock-newrelic-secrets }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: mock-newrelic-data }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-newrelic
+  namespace: monitoring
+spec:
+  type: NodePort
+  selector: { app: mock-newrelic }
+  ports:
+    - { name: http, port: 8080, targetPort: http, nodePort: 30900 }

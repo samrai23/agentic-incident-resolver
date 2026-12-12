@@ -129,7 +129,7 @@ response never opens a second INC.
 ## ADR-17: .env is the only secret store; the cluster gets rendered Secrets
 **Status:** accepted (phase 2)
 
-**Decision.** `scripts/render_k8s.py` renders `infra/k8s/secrets.template.yaml` (every
+**Decision.** `scripts/render_k8s.py` renders `k8s/secrets-template.yaml` (every
 namespace) and the Sensor from `.env`. Local mock credentials (webhook secret, mock keys,
 mock ITSM password) are generated on first run and written back to `.env`; real-mode
 credentials are never invented, and a missing one is named. Values are JSON-quoted into

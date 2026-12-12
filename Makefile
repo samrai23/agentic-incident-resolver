@@ -60,16 +60,13 @@ data: $(VENV_PY) ## Synthetic history + ServiceNow PDF (N=120 SEED=42 NOW=YYYY-M
 
 # ---------------------------------------------------------------- cluster
 cluster-up: $(VENV_PY) ## Create/refresh the kind cluster and everything built so far
-	bash infra/setup.sh
+	bash scripts/setup_dev_env.sh
 
 cluster-down: ## Delete the kind cluster (asks first)
-	bash infra/teardown.sh
+	bash scripts/teardown_dev_env.sh
 
-images: ## Rebuild pipelines:dev, mocks:dev, copilot:dev and load them into kind
-	docker build -f images/pipelines.Dockerfile -t pipelines:dev .
-	docker build -f images/mocks.Dockerfile -t mocks:dev .
-	docker build -f images/copilot.Dockerfile -t copilot:dev .
-	kind load docker-image pipelines:dev mocks:dev copilot:dev --name incident-copilot
+images: ## Rebuild aiops-pipeline:dev, mocks:dev, pipelines:dev and load them into kind
+	bash scripts/build_push_images.sh
 
 sync-code: $(VENV_PY) ## Sync pipeline code into ConfigMaps
 	bash scripts/sync_code.sh
@@ -108,7 +105,7 @@ poller-off: ## Stop the poller (webhook path only)
 	$(KCTL) -n aiops scale deployment/poller --replicas=0
 
 poller-once: $(VENV_PY) ## Run one poll cycle from the laptop against the mock
-	$(PY) -m incident_copilot.monitoring.poller --once
+	$(PY) -m pipeline.monitoring.poller --once
 
 webhook-off: ## Mock observability stops delivering webhooks (simulates "no tunnel")
 	@curl -fsS -X POST localhost:9000/admin/webhook -H 'Content-Type: application/json' -d '{"enabled": false}'; echo
@@ -120,7 +117,7 @@ urls: ## Print the demo UIs
 	@echo "Argo UI (workflows, Event Flow) : https://localhost:2746"
 	@echo "Mock observability (issues)     : http://localhost:9000"
 	@echo "Mock ITSM (incidents)           : http://localhost:9100  (SERVICENOW_USER/PASSWORD in .env)"
-	@echo "Webhook EventSource             : http://localhost:12000/newrelic"
+	@echo "Webhook EventSource             : http://localhost:12000/nr-alert"
 	@echo "S3 (SeaweedFS)                  : http://localhost:8333"
 
 tunnel: ## Real New Relic only: cloudflared tunnel to the webhook (+ configure NR)

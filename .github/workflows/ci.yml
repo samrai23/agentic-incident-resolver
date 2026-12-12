@@ -27,7 +27,7 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Shell syntax
-        run: for f in scripts/*.sh infra/*.sh; do bash -n "$f"; done
+        run: for f in scripts/*.sh; do bash -n "$f"; done
       - name: Unit tests
         run: pytest
       - name: Generate synthetic data

@@ -32,6 +32,12 @@ phase** (section 18): finish a phase, run its tests, show the result, and stop f
 
 ## Layout notes
 
+- v3 layout (BUILD_SPEC §2a): `pipeline/` is the Python package (steps `step0_…`–`step5_…`,
+  models in `pipeline/models/dataclasses.py`), `mcp_servers/`, `argo/`, `k8s/`, `docker/`,
+  `notebooks/`, `batch/`, `config/` (non-secret `config.yaml`, `logging.yaml`).
+- Real services (New Relic, ServiceNow PDI, …) are the default wherever they are free; `mocks/`
+  are offline test doubles.
+
 - `sample-pipelines/` is the source of the `pipeline-monorepo`; it is never modified by scripts.
   Code runs from `data/pipeline-monorepo` (local git working copy) via ConfigMaps (`make sync-code`).
 - `scripts/_lib/` holds shared script helpers (catalog, marts, faults, code repo, history generator).

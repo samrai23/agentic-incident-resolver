@@ -1,0 +1,11 @@
+{
+  "issueId": "5b0e2a6c-7d1f-4e88-9a3b-2c4d6e8f0a1b",
+  "incidentId": "INC0099999",
+  "title": "sales-forecast-ab12c in pl-freshmart-ns failed for team : forecasting",
+  "description": "New Relic issue 5b0e2a6c ACTIVATED for ArgoWorkflowFailure (workflowName=sales-forecast-ab12c, namespace=pl-freshmart-ns).\nfinalMessage: input-sanity [input-sanity] Failed: Error (exit code 1)",
+  "state": "ACTIVATED",
+  "createdAt": 1765400000000,
+  "conditionName": "Argo workflow failure",
+  "alertPolicyId": "incident-copilot",
+  "entityNames": ["sales-forecast-ab12c"]
+}

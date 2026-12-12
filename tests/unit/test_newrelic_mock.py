@@ -13,13 +13,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from incident_copilot.clients._http import RetryPolicy
-from incident_copilot.clients.newrelic import NerdGraphClient
-from incident_copilot.clients.servicenow import HttpServiceNowClient
-from incident_copilot.models import IssueWebhookPayload
 from mocks.newrelic_mock.app import create_app as create_nr
 from mocks.newrelic_mock.outbox import MAX_ATTEMPTS
 from mocks.servicenow_mock.app import create_app as create_sn
+from pipeline.clients._http import RetryPolicy
+from pipeline.clients.newrelic import NerdGraphClient
+from pipeline.clients.servicenow import HttpServiceNowClient
+from pipeline.models import IssueWebhookPayload
 
 LICENSE = "lic-123"
 USER_KEY = "user-456"
@@ -53,7 +53,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setenv("NEW_RELIC_USER_KEY", USER_KEY)
     monkeypatch.setenv("NEW_RELIC_ACCOUNT_ID", "0")
     monkeypatch.setenv("WEBHOOK_SHARED_SECRET", SECRET)
-    monkeypatch.setenv("WEBHOOK_URL", "http://eventsource.test/newrelic")
+    monkeypatch.setenv("WEBHOOK_URL", "http://eventsource.test/nr-alert")
     sn_client = TestClient(create_sn(str(tmp_path / "sn.db"), user="svc", password="pw"))
     hooks = Hooks()
 
@@ -112,11 +112,13 @@ def test_failure_event_opens_issue_creates_inc_and_delivers_webhook(env) -> None
         "description",
         "state",
         "createdAt",
-        "incNumber",
+        "incidentId",
+        "conditionName",
+        "alertPolicyId",
         "entityNames",
     }
     payload = IssueWebhookPayload.model_validate(body)
-    assert payload.state == "ACTIVATED" and payload.inc_number == "INC0010001"
+    assert payload.state == "ACTIVATED" and payload.incident_id == "INC0010001"
     assert payload.entity_names == ["sales-forecast-x7k2p"]
 
     inc = sn.get(

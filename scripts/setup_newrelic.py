@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Configure a real New Relic account for incident-copilot (idempotent).
 
-    python scripts/setup_newrelic.py --webhook-url https://<tunnel>.trycloudflare.com/newrelic
+    python scripts/setup_newrelic.py --webhook-url https://<tunnel>.trycloudflare.com/nr-alert
     python scripts/setup_newrelic.py --dry-run          # show the plan, change nothing
     python scripts/setup_newrelic.py --ui-steps         # print the manual UI steps only
 
@@ -32,7 +32,7 @@ from typing import Any
 
 import httpx
 
-from incident_copilot.settings import MissingSettings, Settings, load_settings
+from pipeline.settings import MissingSettings, Settings, load_settings
 
 POLICY_NAME = "incident-copilot: Argo pipeline failures"
 CONDITION_NAME = "ArgoWorkflowFailure count"
@@ -45,7 +45,10 @@ NRQL = "SELECT count(*) FROM ArgoWorkflowFailure FACET workflowName, namespace"
 PAYLOAD_TEMPLATE = (
     '{"issueId": {{json issueId}}, "title": {{json annotations.title.[0]}}, '
     '"description": {{json annotations.description.[0]}}, "state": {{json state}}, '
-    '"createdAt": {{createdAt}}, "incNumber": null, "entityNames": {{json entitiesData.names}}}'
+    '"createdAt": {{createdAt}}, "incidentId": null, '
+    '"conditionName": {{json accumulations.conditionName.[0]}}, '
+    '"alertPolicyId": {{json accumulations.policyName.[0]}}, '
+    '"entityNames": {{json entitiesData.names}}}'
 )
 
 
@@ -296,7 +299,7 @@ Manual setup in the New Relic UI (one.newrelic.com), same result as this script:
        {NRQL}
      Threshold: critical when query result is above 0 at least once in 1 minute.
   3. Alerts > Destinations > Webhook: name "{DESTINATION_NAME}", endpoint URL
-       {webhook_url or "<tunnel URL from scripts/tunnel.sh>/newrelic"}
+       {webhook_url or "<tunnel URL from scripts/tunnel.sh>/nr-alert"}
   4. Alerts > Workflows > Add workflow "{WORKFLOW_NAME}": filter on the policy above,
      notify the webhook destination on "Activated", custom header
        X-Webhook-Secret: <WEBHOOK_SHARED_SECRET from .env>
@@ -326,7 +329,7 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--webhook-url", default="", help="public URL ending in /newrelic")
+    parser.add_argument("--webhook-url", default="", help="public URL ending in /nr-alert")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--ui-steps", action="store_true")
     args = parser.parse_args(argv)

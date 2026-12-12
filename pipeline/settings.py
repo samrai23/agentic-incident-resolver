@@ -1,0 +1,273 @@
+"""Configuration from the environment (and `.env` for local runs).
+
+One `Settings` object holds every variable from `.env.example`. Commands don't validate
+everything up front: each one calls `settings.require(<group>, ...)`, which raises
+`MissingSettings` naming **every** missing variable that command needs, so a user fixes
+their `.env` in one pass instead of one error at a time.
+
+Precedence: process environment > `.env` file > `config/config.yaml` > defaults below.
+Secrets belong only in `.env`; `config.yaml` holds non-secret tunables. Inside the cluster
+there is no `.env`: variables come from Secrets/ConfigMaps rendered by
+`scripts/setup_dev_env.sh`, and `config.yaml` ships in the image.
+"""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+
+# Placeholder values that count as "not set" (copied from .env.example unchanged).
+_PLACEHOLDERS = {"", "change-me", "gemini/"}
+
+# The package sits next to config/ both in the repo and in the image (/app).
+DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
+
+
+class MissingSettings(RuntimeError):
+    """Raised when a command needs variables that are unset or still placeholders."""
+
+    def __init__(self, command: str, missing: list[str]) -> None:
+        self.command = command
+        self.missing = missing
+        super().__init__(
+            f"{command} needs these variables in .env (or the environment): " + ", ".join(missing)
+        )
+
+
+def parse_env_file(path: Path) -> dict[str, str]:
+    """Parse KEY=value lines; supports quotes and trailing `` # comments``."""
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if value[:1] in {'"', "'"} and value.count(value[0]) >= 2:
+            value = value[1 : value.index(value[0], 1)]
+        else:
+            hash_at = value.find(" #")
+            if hash_at != -1:
+                value = value[:hash_at]
+            value = value.strip()
+        values[key] = value
+    return values
+
+
+def _find_dotenv() -> Path | None:
+    explicit = os.environ.get("INCIDENT_COPILOT_ENV_FILE")
+    if explicit:
+        return Path(explicit)
+    here = Path.cwd()
+    for folder in (here, *here.parents):
+        candidate = folder / ".env"
+        if candidate.is_file() and (folder / "pyproject.toml").is_file():
+            return candidate
+    return None
+
+
+class Settings(BaseModel):
+    """Typed view of the environment. Field names are the lower-cased variable names."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    # LLM (phase 5)
+    gemini_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    llm_model_strong: str = ""
+    llm_rpm: int = 10
+    llm_rpd: int = 400
+    novel_path: Literal["holmes", "react"] = "holmes"
+    novel_max_llm_calls: int = 8
+
+    # Monitoring / trigger
+    new_relic_mode: Literal["mock", "real"] = "mock"
+    new_relic_account_id: str = "0"
+    new_relic_user_key: SecretStr = SecretStr("")
+    new_relic_license_key: SecretStr = SecretStr("")
+    new_relic_region: Literal["US", "EU"] = "US"
+    new_relic_mock_url: str = "http://localhost:9000"
+    webhook_shared_secret: SecretStr = SecretStr("")
+    poll_interval_s: int = Field(default=60, ge=5)
+    poll_ledger_path: str = "data/runs/poller-ledger.sqlite"
+
+    # ServiceNow
+    servicenow_mode: Literal["mock", "pdi"] = "mock"
+    servicenow_instance_url: str = ""
+    servicenow_user: str = ""
+    servicenow_password: SecretStr = SecretStr("")
+
+    # Argo / storage
+    argo_base_url: str = "https://localhost:2746"
+    argo_verify_tls: bool = False
+    argo_token: SecretStr = SecretStr("")
+    triage_namespace: str = "aiops"
+    s3_endpoint: str = "http://localhost:8333"
+    s3_access_key: str = "copilot"
+    s3_secret_key: SecretStr = SecretStr("copilot-secret")
+    artifacts_bucket: str = "argo-artifacts"
+    artifacts_root: str = "argo-wf-artifacts"
+    marts_bucket: str = "marts"
+    archive_bucket: str = "investigations"
+    kb_bucket: str = "knowledge-base"
+
+    # Evidence + routing
+    top_k: int = Field(default=5, ge=1, le=50)
+    date_window_days: int = Field(default=2, ge=0, le=14)
+    steps_to_ignore: tuple[str, ...] = ("record-failure", "push-failure-event")
+    log_window_lines: int = Field(default=100, ge=10, le=1000)
+    holmes_timeout_s: int = Field(default=300, ge=30)
+
+    # Knowledge base (phase 4)
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    router_threshold: float = 0.75
+
+    # GitHub (phase 5)
+    github_personal_access_token: SecretStr = SecretStr("")
+    github_owner: str = ""
+    github_pipeline_repo: str = "pipeline-monorepo"
+
+    # Logging
+    log_level: str = "INFO"
+
+    @field_validator("steps_to_ignore", mode="before")
+    @classmethod
+    def _csv(cls, v: object) -> object:
+        """Env vars carry lists as comma-separated text."""
+        if isinstance(v, str):
+            return tuple(x.strip() for x in v.split(",") if x.strip())
+        return v
+
+    # ------------------------------------------------------------------ derived
+    @property
+    def nerdgraph_url(self) -> str:
+        if self.new_relic_mode == "mock":
+            return f"{self.new_relic_mock_url.rstrip('/')}/graphql"
+        return (
+            "https://api.eu.newrelic.com/graphql"
+            if self.new_relic_region == "EU"
+            else "https://api.newrelic.com/graphql"
+        )
+
+    @property
+    def event_api_url(self) -> str:
+        if self.new_relic_mode == "mock":
+            base = self.new_relic_mock_url.rstrip("/")
+            return f"{base}/v1/accounts/{self.new_relic_account_id}/events"
+        host = (
+            "insights-collector.eu01.nr-data.net"
+            if self.new_relic_region == "EU"
+            else "insights-collector.newrelic.com"
+        )
+        return f"https://{host}/v1/accounts/{self.new_relic_account_id}/events"
+
+    @property
+    def servicenow_url(self) -> str:
+        if self.servicenow_instance_url:
+            return self.servicenow_instance_url.rstrip("/")
+        return "http://localhost:9100" if self.servicenow_mode == "mock" else ""
+
+    # ------------------------------------------------------------------ validation
+    def missing(self, *groups: str) -> list[str]:
+        """Names of unset variables needed by the given groups (in a stable order)."""
+        need: list[str] = []
+        for group in groups:
+            for var in _requirements(self, group):
+                if var not in need:
+                    need.append(var)
+        return [v for v in need if _is_unset(self, v)]
+
+    def require(self, command: str, *groups: str) -> Settings:
+        missing = self.missing(*groups)
+        if missing:
+            raise MissingSettings(command, missing)
+        return self
+
+
+def _requirements(s: Settings, group: str) -> tuple[str, ...]:
+    if group == "servicenow":
+        if s.servicenow_mode == "pdi":
+            return ("SERVICENOW_INSTANCE_URL", "SERVICENOW_USER", "SERVICENOW_PASSWORD")
+        return ("SERVICENOW_USER", "SERVICENOW_PASSWORD")
+    if group == "newrelic_query":
+        if s.new_relic_mode == "real":
+            return ("NEW_RELIC_ACCOUNT_ID", "NEW_RELIC_USER_KEY")
+        return ("NEW_RELIC_USER_KEY",)
+    if group == "newrelic_events":
+        if s.new_relic_mode == "real":
+            return ("NEW_RELIC_ACCOUNT_ID", "NEW_RELIC_LICENSE_KEY")
+        return ("NEW_RELIC_LICENSE_KEY",)
+    if group == "webhook":
+        return ("WEBHOOK_SHARED_SECRET",)
+    if group == "argo":
+        return ("ARGO_BASE_URL",)
+    if group == "s3":
+        return ("S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY")
+    if group == "llm":
+        return ("GEMINI_API_KEY", "LLM_MODEL")
+    if group == "github":
+        return ("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_OWNER", "GITHUB_PIPELINE_REPO")
+    raise ValueError(f"unknown settings group {group!r}")
+
+
+def _is_unset(s: Settings, var: str) -> bool:
+    value = getattr(s, var.lower())
+    if isinstance(value, SecretStr):
+        value = value.get_secret_value()
+    return str(value).strip() in _PLACEHOLDERS
+
+
+def load_config_file(path: Path) -> dict[str, object]:
+    """Flatten config.yaml's sections into Settings field values.
+
+    Sections only group keys for readers; every leaf must be a Settings field, so a typo
+    fails loudly instead of being ignored.
+    """
+    if not path.is_file():
+        return {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    flat: dict[str, object] = {}
+    for section, entries in raw.items():
+        if not isinstance(entries, dict):
+            raise ValueError(f"{path}: section {section!r} must be a mapping")
+        for key, value in entries.items():
+            if key not in Settings.model_fields:
+                raise ValueError(f"{path}: unknown setting {section}.{key}")
+            if key in flat:
+                raise ValueError(f"{path}: setting {key!r} appears twice")
+            flat[key] = value
+    return flat
+
+
+def _config_path() -> Path:
+    return Path(os.environ.get("INCIDENT_COPILOT_CONFIG") or DEFAULT_CONFIG)
+
+
+def load_settings(
+    env: dict[str, str] | None = None,
+    dotenv: Path | None = None,
+    config: Path | None = None,
+) -> Settings:
+    """Build Settings: `env` (default: os.environ) over `.env` over config.yaml."""
+    data: dict[str, object] = dict(load_config_file(config or _config_path()))
+    values: dict[str, str] = {}
+    path = dotenv if dotenv is not None else (None if env is not None else _find_dotenv())
+    if path is not None:
+        values.update(parse_env_file(path))
+    values.update(os.environ if env is None else env)
+    fields = Settings.model_fields
+    data.update({k.lower(): v for k, v in values.items() if k.lower() in fields and v != ""})
+    return Settings.model_validate(data)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return load_settings()

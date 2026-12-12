@@ -1,12 +1,12 @@
 """Outbox worker: performs the side effects of a new issue, with retries.
 
-1. Create the ITSM incident through `incident_copilot.clients.servicenow` (the same client
+1. Create the ITSM incident through `pipeline.clients.servicenow` (the same client
    the triage steps use), idempotently by `correlation_id = issueId`.
 2. POST the issue webhook to the Argo Events EventSource with `X-Webhook-Secret`.
 
 Each side effect is retried with exponential backoff up to `MAX_ATTEMPTS`, then marked
 `failed`. If the incident can't be created, the webhook still goes out with
-`incNumber: null`: triage should run even when the ITSM is down.
+`incidentId: null`: triage should run even when the ITSM is down.
 """
 
 from __future__ import annotations
@@ -18,13 +18,16 @@ from dataclasses import dataclass
 import httpx
 from prometheus_client import CollectorRegistry, Counter
 
-from incident_copilot.clients._http import RetryPolicy, UpstreamError
-from incident_copilot.clients.servicenow import ServiceNowClient
-from incident_copilot.models import IssueWebhookPayload, SNIncidentCreate
 from mocks.newrelic_mock.store import ObservabilityStore, now_ms
+from pipeline.clients._http import RetryPolicy, UpstreamError
+from pipeline.clients.servicenow import ServiceNowClient
+from pipeline.models import IssueWebhookPayload, SNIncidentCreate
 
 log = logging.getLogger("mocks.newrelic.outbox")
 
+# What the mock reports as the alert condition / policy (real NR fills these in itself).
+CONDITION_NAME = "Argo workflow failure"
+POLICY_ID = "mock-policy"
 MAX_ATTEMPTS = 8
 SINGLE_TRY = RetryPolicy(attempts=1)
 
@@ -121,7 +124,9 @@ class OutboxWorker:
             description=issue["description"],
             state=issue["state"],
             createdAt=issue["created_at"],
-            incNumber=issue["inc_number"],
+            incidentId=issue["inc_number"],
+            conditionName=CONDITION_NAME,
+            alertPolicyId=POLICY_ID,
             entityNames=issue["entity_names"],
         )
 

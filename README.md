@@ -4,15 +4,18 @@ A free, local and **working** agentic incident-resolution platform for failed
 [Argo Workflows](https://argoproj.github.io/workflows/) pipelines.
 
 When a pipeline step fails, the failure travels the same path it would in production:
-monitoring → ITSM incident → event-driven triage. A three-step triage workflow
-(**collect → investigate → publish**) gathers evidence, routes between a fast one-shot
+monitoring → ITSM incident → event-driven triage. The `aiops-incident-pipeline` workflow
+(**parse INC → fetch context → RAG retrieve → score/route → Gemini | HolmesGPT →
+merge/fan-out**, the v3 "dual-path" design) gathers evidence, routes between a fast one-shot
 LLM diagnosis (for known patterns) and an agentic investigation (for novel failures),
 then writes the result back to the incident, the team's channel and a ticket. It opens a
 draft PR only for high-confidence code defects. A weekly job turns human-resolved
 incidents into a hybrid retrieval index, which closes the feedback loop.
 
-Everything runs on a laptop: kind, SeaweedFS, free tiers, and local mocks for every SaaS.
-All clients, pipelines, incidents and logs are **synthetic**.
+Everything runs on a laptop (kind, SeaweedFS) against **real free-tier services**: New
+Relic, a ServiceNow developer instance, GitHub, Slack and Gemini. Local mocks of New Relic
+and ServiceNow remain as offline test doubles. All clients, pipelines, incidents and logs
+are **synthetic**.
 
 > The full specification is in [BUILD_SPEC.md](BUILD_SPEC.md). Architecture decisions
 > are in [docs/decisions.md](docs/decisions.md).
@@ -51,7 +54,7 @@ flowchart LR
     end
     subgraph AIOPS["aiops namespace"]
       ES["Argo EventSource<br/>NR webhook"] --> SE["Argo Sensor"]
-      SE --> TW["triage workflow<br/>collect → investigate → publish"]
+      SE --> TW["aiops-incident-pipeline<br/>parse → fetch → retrieve → route<br/>→ Gemini | HolmesGPT → fan-out"]
       CR["CronWorkflow<br/>weekly KB refresh"]
       MCP["MCP tool layer<br/>argo · logstore · incident-history<br/>data-quality · servicenow"]
     end
@@ -118,7 +121,7 @@ Endpoints:
 | S3 (SeaweedFS) | http://localhost:8333, identity `copilot` / `copilot-secret` (**local-only, not a secret**) |
 | Mock observability (New Relic-compatible API) | http://localhost:9000: issues, ITSM links, webhook delivery status, recent events |
 | Mock ITSM (ServiceNow-compatible Table API) | http://localhost:9100: incidents, work notes, resolve form (`SERVICENOW_USER` / `SERVICENOW_PASSWORD` from `.env`) |
-| Argo Events webhook | http://localhost:12000/newrelic (triggers nothing without the `X-Webhook-Secret` header) |
+| Argo Events webhook | http://localhost:12000/nr-alert (triggers nothing without the `X-Webhook-Secret` header) |
 
 ## Failure scenarios
 
@@ -163,8 +166,22 @@ evaluation harness has produced them, with a link to the report in `reports/`.
 
 ## Repository layout
 
-See [BUILD_SPEC.md §7](BUILD_SPEC.md). Phase 1 adds `infra/`, `images/`,
-`sample-pipelines/`, `mocks/results_api/`, `scripts/` and `tests/`.
+The v3 layout ([BUILD_SPEC.md §2a](BUILD_SPEC.md)):
+
+```
+pipeline/            Python package: aiops_pipeline.py, steps/step0_…–step5_…, models/dataclasses.py,
+                     clients/ (Argo, S3 logs, data quality, ServiceNow, New Relic), evidence/, monitoring/
+mcp_servers/         MCP tool layer (one server per directory)
+argo/                aiops WorkflowTemplate, EventBus, EventSource, Sensor; pipelines/ (sample pipelines)
+k8s/                 kind cluster, namespaces, RBAC, storage, secrets template, deployments
+docker/              Dockerfile.pipeline (aiops-pipeline), Dockerfile.mocks, Dockerfile.sample-pipelines
+notebooks/  batch/   v3 notebooks (thin wrappers over the package)
+config/              config.yaml (non-secret settings), logging.yaml, pipelines.yaml
+scripts/             setup_dev_env.sh, build_push_images.sh, fault injection, seeding, setup helpers
+sample-pipelines/    the synthetic client pipelines (source of the pipeline-monorepo)
+mocks/               offline doubles of New Relic and ServiceNow, plus the results-api dependency
+tests/               unit/, integration/ (RUN_CLUSTER_TESTS=1), fixtures/
+```
 
 ## License
 

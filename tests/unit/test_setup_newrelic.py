@@ -8,7 +8,7 @@ import re
 import httpx
 
 import setup_newrelic
-from incident_copilot.settings import load_settings
+from pipeline.settings import load_settings
 
 
 class FakeNerdGraph:
@@ -77,7 +77,7 @@ def settings():
 def test_first_run_creates_second_run_changes_nothing() -> None:
     fake = FakeNerdGraph()
     transport = httpx.MockTransport(fake.handler)
-    setup_newrelic.run(settings(), "https://t.example/newrelic", dry=False, transport=transport)
+    setup_newrelic.run(settings(), "https://t.example/nr-alert", dry=False, transport=transport)
     assert fake.mutations == [
         "alertsPolicyCreate",
         "alertsNrqlConditionStaticCreate",
@@ -87,7 +87,7 @@ def test_first_run_creates_second_run_changes_nothing() -> None:
     ]
     fake.mutations.clear()
     plan = setup_newrelic.run(
-        settings(), "https://t.example/newrelic", dry=False, transport=transport
+        settings(), "https://t.example/nr-alert", dry=False, transport=transport
     )
     assert fake.mutations == []
     assert all("exists" in a for a in plan.actions)
@@ -106,7 +106,9 @@ def test_payload_template_matches_the_webhook_contract() -> None:
         "description",
         "state",
         "createdAt",
-        "incNumber",
+        "incidentId",
+        "conditionName",
+        "alertPolicyId",
         "entityNames",
     ):
         assert f'"{key}"' in setup_newrelic.PAYLOAD_TEMPLATE

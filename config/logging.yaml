@@ -1,0 +1,15 @@
+# Logging (the v3 `config/logging.yaml`). Every service writes one JSON object per line
+# to stdout with `run_id`, `service`, `logger` and `msg` (pipeline/logging_setup.py), so
+# kubectl logs, Argo's archived logs and any log shipper can parse them.
+#
+# LOG_LEVEL (env / config.yaml) sets the root level; these libraries are capped so their
+# debug chatter never drowns the pipeline's own records (their warnings still show).
+quiet_loggers:
+  httpx: WARNING
+  httpcore: WARNING
+  uvicorn.access: WARNING
+  botocore: WARNING
+  boto3: WARNING
+  urllib3: WARNING
+  s3transfer: WARNING
+  mcp: WARNING

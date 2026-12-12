@@ -1,0 +1,78 @@
+# NerdGraph poller: the fallback trigger when New Relic's webhook can't reach the cluster.
+# Scaled to 0 by default (the webhook path is primary). Turn it on with `make poller-on`.
+#
+# Safe to run alongside the Sensor: both name the run triage-<issueId>, so whichever is
+# second gets AlreadyExists. The SQLite ledger (on a PVC) only saves API calls.
+# Keep replicas at 0 or 1: the ledger volume is ReadWriteOnce.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: poller-ledger
+  namespace: aiops
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poller
+  namespace: aiops
+  labels: { app: poller }
+spec:
+  replicas: 0
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: poller }
+  template:
+    metadata:
+      labels: { app: poller }
+    spec:
+      serviceAccountName: copilot
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: poller
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, pipeline.monitoring.poller, --metrics-port=9102]
+          env:
+            - { name: POLL_LEDGER_PATH, value: /data/ledger.sqlite }
+            - { name: ARGO_BASE_URL, value: "https://argo-server.argo.svc.cluster.local:2746" }
+            - { name: ARGO_VERIFY_TLS, value: "false" }
+            - { name: TRIAGE_NAMESPACE, value: aiops }
+          envFrom:
+            # NEW_RELIC_MODE, NEW_RELIC_REGION, NEW_RELIC_ACCOUNT_ID, NEW_RELIC_MOCK_URL,
+            # SERVICENOW_MODE, SERVICENOW_INSTANCE_URL, POLL_INTERVAL_S
+            - configMapRef: { name: copilot-config }
+            # NEW_RELIC_USER_KEY, SERVICENOW_USER, SERVICENOW_PASSWORD, ...
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: metrics, containerPort: 9102 }
+          readinessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: ledger, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: ledger
+          persistentVolumeClaim: { claimName: poller-ledger }
+        - name: tmp
+          emptyDir: {}

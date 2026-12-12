@@ -1,0 +1,86 @@
+# Sensor "new-relic-sensor": one ACTIVATED, authenticated issue webhook -> one
+# aiops-incident-pipeline Workflow.
+#
+# Filters (all must pass). Argo Events compiles string filter values as Go regular
+# expressions and matches them UNANCHORED, so every value is anchored with ^…$:
+# "ACTIVATED" alone would also match "DEACTIVATED".
+#   * body.state  == ACTIVATED
+#   * header X-Webhook-Secret == the shared secret (rendered in by scripts/render_k8s.py;
+#     the placeholder below is never applied as-is)
+#   * body.issueId is a safe workflow-name fragment
+#
+# Exactly-once: the Workflow is named aiops-pipeline-<issueId lower-cased>, the same name the
+# poller uses (pipeline/triage_submission.py). A duplicate webhook or a poller
+# race gets AlreadyExists from the API server and creates nothing.
+apiVersion: argoproj.io/v1alpha1
+kind: Sensor
+metadata:
+  name: new-relic-sensor
+  namespace: aiops
+spec:
+  template:
+    serviceAccountName: new-relic-sensor
+    container:
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 128Mi }
+  dependencies:
+    - name: nr-dep
+      eventSourceName: new-relic-webhook
+      eventName: new-relic-alert
+      filters:
+        dataLogicalOperator: and
+        data:
+          - path: body.state
+            type: string
+            value: ["^ACTIVATED$"]
+          - path: header.X-Webhook-Secret.0
+            type: string
+            value: ["^__WEBHOOK_SECRET_REGEX__$"]
+          - path: body.issueId
+            type: string
+            value: ["^[A-Za-z0-9][A-Za-z0-9-]{0,46}[A-Za-z0-9]$"]
+  triggers:
+    - template:
+        name: trigger-aiops-pipeline
+        conditions: nr-dep
+        k8s:
+          operation: create
+          source:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: Workflow
+              metadata:
+                name: aiops-pipeline-placeholder # replaced from the event below
+                namespace: aiops
+                labels:
+                  incident-copilot/trigger: sensor
+                  incident-copilot/issue-id: placeholder
+              spec:
+                workflowTemplateRef:
+                  name: aiops-incident-pipeline
+                arguments:
+                  parameters:
+                    - name: webhook-payload
+                      value: "{}"
+          parameters:
+            - src:
+                dependencyName: nr-dep
+                dataTemplate: "aiops-pipeline-{{ .Input.body.issueId | lower }}"
+              dest: metadata.name
+            - src:
+                dependencyName: nr-dep
+                dataTemplate: "{{ .Input.body.issueId | lower }}"
+              dest: metadata.labels.incident-copilot/issue-id
+            - src:
+                dependencyName: nr-dep
+                dataKey: body
+              dest: spec.arguments.parameters.0.value
+      # Back-pressure: a flood of webhooks can't start more than 30 pipeline runs a minute.
+      rateLimit:
+        unit: Minute
+        requestsPerUnit: 30
+      retryStrategy:
+        steps: 3
+        duration: 2s
+        factor: 2
