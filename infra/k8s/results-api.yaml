@@ -1,0 +1,40 @@
+# results-api: the dependency promo-uplift/publish-results POSTs to.
+# Scenario `upstream_timeout` scales it to 0 replicas; `make reset` scales it back to 1.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: results-api
+  namespace: pl-urbancart-ns
+  labels: { app: results-api }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: results-api }
+  template:
+    metadata:
+      labels: { app: results-api }
+    spec:
+      containers:
+        - name: results-api
+          image: mocks:dev
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "mocks.results_api.app:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 192Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: results-api
+  namespace: pl-urbancart-ns
+spec:
+  selector: { app: results-api }
+  ports:
+    - { name: http, port: 80, targetPort: 8080 }

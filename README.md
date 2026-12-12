@@ -1,0 +1,171 @@
+# incident-copilot
+
+A free, local and **working** agentic incident-resolution platform for failed
+[Argo Workflows](https://argoproj.github.io/workflows/) pipelines.
+
+When a pipeline step fails, the failure travels the same path it would in production:
+monitoring → ITSM incident → event-driven triage. A three-step triage workflow
+(**collect → investigate → publish**) gathers evidence, routes between a fast one-shot
+LLM diagnosis (for known patterns) and an agentic investigation (for novel failures),
+then writes the result back to the incident, the team's channel and a ticket. It opens a
+draft PR only for high-confidence code defects. A weekly job turns human-resolved
+incidents into a hybrid retrieval index, which closes the feedback loop.
+
+Everything runs on a laptop: kind, SeaweedFS, free tiers, and local mocks for every SaaS.
+All clients, pipelines, incidents and logs are **synthetic**.
+
+> The full specification is in [BUILD_SPEC.md](BUILD_SPEC.md). Architecture decisions
+> are in [docs/decisions.md](docs/decisions.md).
+
+## Status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1. Platform | kind, Argo Workflows, SeaweedFS, sample pipelines, marts, scenario injection, synthetic history, ServiceNow PDF | **done**: 76 unit tests green; `make verify-phase1` 8/8 on kind (2026-11-17) |
+| 2. Trigger + ITSM | New Relic (mock/real), ServiceNow (mock/PDI), Argo Events, poller | **done**: 156 unit tests green; `make verify-phase2` 3/3 on kind (2026-12-12): failure → issue + INC → exactly one triage; duplicate/forged webhooks start nothing; poller covers a lost webhook |
+| 3. Evidence + MCP | evidence collector, argo / logs / dq MCP servers | not started |
+| 4. Knowledge base | PDF export → parse → enrich → hybrid index, history MCP | not started |
+| 5. Investigation | LLM gateway, router, one-shot, HolmesGPT + ReAct fallback | not started |
+| 6. Publish + feedback | archive, notify, ServiceNow writeback, tickets, draft PRs, API | not started |
+| 7. Eval + docs | golden set, metrics, router calibration, demo | not started |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph EXT["External / SaaS (real or mock)"]
+    NR["New Relic<br/>events · alert · issue"]
+    SN["ServiceNow<br/>Table API"]
+    GH[("GitHub<br/>pipeline-monorepo")]
+    LLM["Gemini<br/>(via LiteLLM)"]
+    SL["Slack webhook"]
+    JI["Jira / GitHub Issues"]
+  end
+  subgraph K8S["kind cluster"]
+    subgraph PIPE["client namespaces"]
+      WF["Argo pipelines<br/>sales-forecast · promo-uplift"]
+      RA["results-api<br/>(dependency)"]
+    end
+    subgraph STORE["storage"]
+      S3[("SeaweedFS<br/>argo-artifacts · marts<br/>investigations · knowledge-base")]
+    end
+    subgraph AIOPS["aiops namespace"]
+      ES["Argo EventSource<br/>NR webhook"] --> SE["Argo Sensor"]
+      SE --> TW["triage workflow<br/>collect → investigate → publish"]
+      CR["CronWorkflow<br/>weekly KB refresh"]
+      MCP["MCP tool layer<br/>argo · logstore · incident-history<br/>data-quality · servicenow"]
+    end
+  end
+  WF -- "exit handler event" --> NR
+  NR -- "issue → INC" --> SN
+  NR -- "webhook" --> ES
+  WF -- "archived logs" --> S3
+  WF <-- "reads marts" --> S3
+  WF --> RA
+  TW <--> MCP
+  TW <--> GHM["GitHub MCP"] <--> GH
+  TW <--> LLM
+  TW --> S3
+  TW --> SN
+  TW --> SL
+  TW --> JI
+  MCP <--> S3
+  MCP <--> SN
+  CR <--> SN
+  CR --> S3
+```
+
+The components marked for phases 3–7 are not built yet; see the status table above.
+
+## Quickstart (phases 1–2)
+
+Prerequisites: Docker Desktop **running** with at least 6–8 GB of memory, `kind`, `kubectl`,
+`make`, Python ≥ 3.10, and Git Bash on Windows (see [docs/setup-windows.md](docs/setup-windows.md)).
+
+```bash
+cp .env.example .env          # defaults work for phase 1; no keys needed
+make venv                     # .venv + dependencies
+make test                     # unit tests: no cluster, no network
+make data                     # synthetic 2-year incident history + ServiceNow PDF
+
+make cluster-up               # kind + SeaweedFS + Argo Workflows + images + namespaces
+make seed                     # healthy marts -> s3://marts
+make run PIPELINE=sales-forecast      # Succeeded
+make run PIPELINE=promo-uplift        # Succeeded
+
+make inject SCENARIO=schema_drift RUN=1   # break it for real, run it, see where it fails
+make reset                                # healthy again
+make verify-phase1                        # every scenario, end to end (~20 min)
+
+# phase 2: alert -> ticket -> automatic triage
+make itsm-seed                # 120 resolved historical incidents into the mock ITSM
+make inject SCENARIO=missing_dates RUN=1  # watch: issue (:9000) -> INC (:9100) -> triage (:2746)
+make webhook-off              # simulate "the webhook can't reach the laptop" ...
+make poller-on                # ... and let the NerdGraph poller pick the issue up
+make webhook-on poller-off
+make verify-phase2            # acceptance, end to end (~3 min)
+```
+
+`make cluster-up` generates local mock credentials (webhook secret, mock keys, ITSM
+password) into `.env` on first run. Real New Relic and a ServiceNow developer instance are
+optional: set `NEW_RELIC_MODE=real` / `SERVICENOW_MODE=pdi`, then see `make tunnel`.
+
+Endpoints:
+
+| What | Where |
+|---|---|
+| Argo UI / API | https://localhost:2746 (self-signed TLS, `--auth-mode=server`, local only) |
+| S3 (SeaweedFS) | http://localhost:8333, identity `copilot` / `copilot-secret` (**local-only, not a secret**) |
+| Mock observability (New Relic-compatible API) | http://localhost:9000: issues, ITSM links, webhook delivery status, recent events |
+| Mock ITSM (ServiceNow-compatible Table API) | http://localhost:9100: incidents, work notes, resolve form (`SERVICENOW_USER` / `SERVICENOW_PASSWORD` from `.env`) |
+| Argo Events webhook | http://localhost:12000/newrelic (triggers nothing without the `X-Webhook-Secret` header) |
+
+## Failure scenarios
+
+Failures are **real**: they come from changing data, a deploy, infrastructure or memory.
+They are never a flag the pipeline reads, and no workflow parameter, label or log line names
+the scenario (unit tests enforce this).
+
+| # | Scenario | How `inject_fault.py` breaks it | Failing step | Category |
+|---|---|---|---|---|
+| 1 | `missing_dates` | deletes 1–4 recent weeks from `transactions` | sales-forecast / input-sanity | data_issue |
+| 2 | `schema_drift` | renames `store_id`→`store_code` in `transactions` | sales-forecast / feature-builder | schema_change |
+| 3 | `oom` | multiplies the SKU count in `sku_catalog` (×250) | sales-forecast / train-model | resource_limits |
+| 4 | `null_keys` | sets `promo_id` to null on 10–25% of `promotions` | promo-uplift / load-promos | data_issue |
+| 5 | `zero_baseline` | adds a new store with `baseline_sales = 0` | promo-uplift / uplift-calc | code_defect |
+| 6 | `upstream_timeout` | scales `results-api` to 0 replicas | promo-uplift / publish-results (3 attempts) | dependency_outage |
+| 7 | `bad_deploy` | commits a breaking column rename to `pipeline-monorepo` and re-syncs code | sales-forecast / feature-builder | code_defect |
+
+- `make reset` restores healthy marts, scales `results-api` back up and restores the code
+  tree of tag `healthy` with a new commit (history is never rewritten).
+- Every injection is recorded in `data/runs/injected.jsonl`, which is ground truth for evaluation only.
+- `bad_deploy` uses a local git working copy (`data/pipeline-monorepo`) by default. With
+  `CODE_REPO_MODE=github` it pushes to your GitHub repo, and only with an explicit `--yes-push`.
+
+## Synthetic history
+
+`make data` runs `scripts/generate_history.py --n 120 --seed 42` and
+`scripts/render_servicenow_pdf.py`, producing in `data/generated/`:
+
+- `servicenow_export.csv`: the ServiceNow export columns (`Number, Severity, Active, Short
+  Description, Description, Updated, Created, Close code, Comments and Work notes, Steps taken
+  to resolve the issue, Root Cause Category`), about 10% junk close codes;
+- `ground_truth.csv`: for evaluation only;
+- `history_logs/`: archived step logs at the live S3 key layout. Tracebacks point at real
+  lines of `sample-pipelines/`, OOM logs end abruptly, and image-pull/quota failures have no log;
+- `servicenow_weekly_report.pdf`: landscape A3, header on every page, long records split
+  into continuation rows.
+
+## Evaluation results
+
+None yet. Accuracy, latency and threshold figures will appear here only once the phase 7
+evaluation harness has produced them, with a link to the report in `reports/`.
+
+## Repository layout
+
+See [BUILD_SPEC.md §7](BUILD_SPEC.md). Phase 1 adds `infra/`, `images/`,
+`sample-pipelines/`, `mocks/results_api/`, `scripts/` and `tests/`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

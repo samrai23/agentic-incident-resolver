@@ -1,0 +1,19 @@
+# kind cluster for incident-copilot. Port mappings can only be set at creation time.
+#   host 2746  -> NodePort 32746  Argo Server (HTTPS, self-signed, --auth-mode=server)
+#   host 8333  -> NodePort 30833  SeaweedFS S3 gateway
+#   host 9000  -> NodePort 30900  mock New Relic        (phase 2)
+#   host 9100  -> NodePort 30910  mock ServiceNow       (phase 2)
+#   host 12000 -> NodePort 31200  Argo Events webhook   (phase 2)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: incident-copilot
+nodes:
+  - role: control-plane
+    # Pinned image from the kind v0.33.0 release notes (verified 2026-11-17).
+    image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+    extraPortMappings:
+      - { containerPort: 32746, hostPort: 2746,  listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 30833, hostPort: 8333,  listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 30900, hostPort: 9000,  listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 30910, hostPort: 9100,  listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 31200, hostPort: 12000, listenAddress: "127.0.0.1", protocol: TCP }

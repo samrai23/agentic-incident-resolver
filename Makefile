@@ -1,0 +1,137 @@
+# incident-copilot - developer entry points. Run from Git Bash (Windows), WSL2, Linux or macOS.
+# `make help` lists the targets.
+
+ifeq ($(OS),Windows_NT)
+  PYTHON   ?= python
+  VENV_PY  := .venv/Scripts/python.exe
+  SHELL    := bash
+else
+  PYTHON   ?= python3
+  VENV_PY  := .venv/bin/python
+endif
+.SHELLFLAGS := -eu -o pipefail -c
+
+PY        := $(VENV_PY)
+N         ?= 120
+SEED      ?= 42
+NOW       ?=
+CLIENT    ?=
+PIPELINE  ?=
+SCENARIO  ?=
+
+.DEFAULT_GOAL := help
+.PHONY: help venv install lint format test test-cluster data cluster-up cluster-down images \
+        sync-code seed scenarios inject run reset verify-phase1 clean \
+        itsm-seed poller-on poller-off poller-once webhook-on webhook-off urls tunnel \
+        setup-newrelic verify-phase2
+
+help: ## Show this help
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
+	  awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
+
+# ---------------------------------------------------------------- local dev
+venv: $(VENV_PY) ## Create .venv and install the package with dev extras
+
+$(VENV_PY):
+	$(PYTHON) -m venv .venv
+	$(PY) -m pip install --upgrade pip
+	$(PY) -m pip install -e ".[dev]"
+
+install: $(VENV_PY) ## (Re)install dependencies into .venv
+	$(PY) -m pip install -e ".[dev]"
+
+lint: $(VENV_PY) ## ruff lint + format check
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
+
+format: $(VENV_PY) ## ruff format + autofix
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
+
+test: $(VENV_PY) ## Unit tests (no cluster, no network)
+	$(PY) -m pytest
+
+test-cluster: $(VENV_PY) ## Integration tests against the running kind cluster
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration -v
+
+data: $(VENV_PY) ## Synthetic history + ServiceNow PDF (N=120 SEED=42 NOW=YYYY-MM-DD)
+	$(PY) scripts/generate_history.py --n $(N) --seed $(SEED) $(if $(NOW),--now $(NOW),)
+	$(PY) scripts/render_servicenow_pdf.py
+
+# ---------------------------------------------------------------- cluster
+cluster-up: $(VENV_PY) ## Create/refresh the kind cluster and everything built so far
+	bash infra/setup.sh
+
+cluster-down: ## Delete the kind cluster (asks first)
+	bash infra/teardown.sh
+
+images: ## Rebuild pipelines:dev, mocks:dev, copilot:dev and load them into kind
+	docker build -f images/pipelines.Dockerfile -t pipelines:dev .
+	docker build -f images/mocks.Dockerfile -t mocks:dev .
+	docker build -f images/copilot.Dockerfile -t copilot:dev .
+	kind load docker-image pipelines:dev mocks:dev copilot:dev --name incident-copilot
+
+sync-code: $(VENV_PY) ## Sync pipeline code into ConfigMaps
+	bash scripts/sync_code.sh
+
+seed: $(VENV_PY) ## Seed healthy marts into s3://marts (NOW=YYYY-MM-DD optional)
+	$(PY) scripts/seed_marts.py $(if $(NOW),--as-of $(NOW),)
+
+scenarios: $(VENV_PY) ## List failure scenarios
+	@$(PY) scripts/inject_fault.py --list
+
+inject: $(VENV_PY) ## Inject a scenario: make inject SCENARIO=missing_dates [RUN=1]
+	@test -n "$(SCENARIO)" || { echo "usage: make inject SCENARIO=<name> [RUN=1]"; exit 2; }
+	$(PY) scripts/inject_fault.py $(SCENARIO) $(if $(CLIENT),--client $(CLIENT),) $(if $(RUN),--run --wait,)
+
+run: ## Run a pipeline: make run PIPELINE=sales-forecast [CLIENT=freshmart]
+	@test -n "$(PIPELINE)" || { echo "usage: make run PIPELINE=<sales-forecast|promo-uplift> [CLIENT=..]"; exit 2; }
+	bash scripts/run_pipeline.sh $(PIPELINE) $(CLIENT) --wait
+
+reset: $(VENV_PY) ## Restore healthy marts, results-api and code
+	$(PY) scripts/reset.py
+
+verify-phase1: $(VENV_PY) ## Phase 1 acceptance: every scenario fails at its step; reset heals
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase1_scenarios.py -v
+
+# ---------------------------------------------------------------- phase 2: trigger + ITSM
+KCTL := kubectl --context kind-incident-copilot
+
+itsm-seed: $(VENV_PY) ## Load the synthetic history into the ITSM as resolved incidents
+	$(PY) scripts/seed_servicenow.py
+
+poller-on: ## Start the NerdGraph poller fallback (aiops/poller -> 1 replica)
+	$(KCTL) -n aiops scale deployment/poller --replicas=1
+	$(KCTL) -n aiops rollout status deployment/poller --timeout=120s
+
+poller-off: ## Stop the poller (webhook path only)
+	$(KCTL) -n aiops scale deployment/poller --replicas=0
+
+poller-once: $(VENV_PY) ## Run one poll cycle from the laptop against the mock
+	$(PY) -m incident_copilot.monitoring.poller --once
+
+webhook-off: ## Mock observability stops delivering webhooks (simulates "no tunnel")
+	@curl -fsS -X POST localhost:9000/admin/webhook -H 'Content-Type: application/json' -d '{"enabled": false}'; echo
+
+webhook-on: ## Mock observability delivers webhooks again
+	@curl -fsS -X POST localhost:9000/admin/webhook -H 'Content-Type: application/json' -d '{"enabled": true}'; echo
+
+urls: ## Print the demo UIs
+	@echo "Argo UI (workflows, Event Flow) : https://localhost:2746"
+	@echo "Mock observability (issues)     : http://localhost:9000"
+	@echo "Mock ITSM (incidents)           : http://localhost:9100  (SERVICENOW_USER/PASSWORD in .env)"
+	@echo "Webhook EventSource             : http://localhost:12000/newrelic"
+	@echo "S3 (SeaweedFS)                  : http://localhost:8333"
+
+tunnel: ## Real New Relic only: cloudflared tunnel to the webhook (+ configure NR)
+	bash scripts/tunnel.sh --configure
+
+setup-newrelic: $(VENV_PY) ## Real New Relic only: show the idempotent setup plan
+	$(PY) scripts/setup_newrelic.py --dry-run
+
+verify-phase2: $(VENV_PY) ## Phase 2 acceptance: failure -> issue + INC -> exactly one triage
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase2_trigger.py -v
+
+clean: ## Remove generated data and caches (keeps .venv and the cluster)
+	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache
+	touch data/generated/.gitkeep data/runs/.gitkeep data/kb/.gitkeep

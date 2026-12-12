@@ -1,0 +1,32 @@
+# Secrets
+.env
+*.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Generated data (keep the folder skeleton)
+data/**
+!data/
+!data/generated/
+!data/kb/
+!data/runs/
+!data/**/.gitkeep
+
+# Rendered secrets / scratch
+infra/k8s/*.rendered.yaml
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,39 @@
+# Webhook EventSource for New Relic issue notifications (and the mock).
+#   in-cluster : http://newrelic-eventsource-svc.aiops.svc.cluster.local:12000/newrelic
+#   from host  : http://localhost:12000/newrelic   (NodePort 31200, 127.0.0.1 only)
+#   real NR    : the cloudflared quick-tunnel URL from scripts/tunnel.sh + /newrelic
+# The shared secret (X-Webhook-Secret header) is checked in the Sensor's filter, so an
+# unauthenticated POST is accepted here but never triggers anything.
+apiVersion: argoproj.io/v1alpha1
+kind: EventSource
+metadata:
+  name: newrelic
+  namespace: aiops
+spec:
+  service:
+    ports:
+      - port: 12000
+        targetPort: 12000
+  template:
+    container:
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 128Mi }
+  webhook:
+    newrelic:
+      port: "12000"
+      endpoint: /newrelic
+      method: POST
+      maxPayloadSize: 1048576 # 1 MiB
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: newrelic-webhook-nodeport
+  namespace: aiops
+spec:
+  type: NodePort
+  selector:
+    eventsource-name: newrelic
+  ports:
+    - { name: webhook, port: 12000, targetPort: 12000, nodePort: 31200 }

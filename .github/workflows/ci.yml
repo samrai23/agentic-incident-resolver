@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Lint + unit tests + data generation. No cluster and no network access in tests.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Shell syntax
+        run: for f in scripts/*.sh infra/*.sh; do bash -n "$f"; done
+      - name: Unit tests
+        run: pytest
+      - name: Generate synthetic data
+        run: |
+          python scripts/generate_history.py --n 120 --seed 42 --now 2026-11-16
+          python scripts/render_servicenow_pdf.py
+          python scripts/seed_marts.py --local data/marts --as-of 2026-11-16

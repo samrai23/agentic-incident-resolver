@@ -1,0 +1,12 @@
+# Force LF everywhere so shell scripts and YAML work in Git Bash, WSL and Linux containers.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+Makefile text eol=lf
+*.Dockerfile text eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary
+*.parquet binary

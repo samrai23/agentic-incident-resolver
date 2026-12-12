@@ -1,0 +1,29 @@
+# JetStream EventBus for aiops. EventSources and Sensors use the bus named "default".
+# replicas: 1 keeps the laptop footprint small (single-node NATS config). Production runs 3
+# (the controller's default) for quorum; see docs/decisions.md ADR-7.
+# streamConfig.replicas MUST match: the controller's default stream config asks for 3
+# stream replicas, which a non-clustered (1-node) NATS refuses ("replicas > 1 not
+# supported in non-clustered mode") and the EventSource/Sensor never become ready.
+# Version must be one listed in the controller ConfigMap argo-events-controller-config
+# (2.10.29 verified for Argo Events v1.9.11).
+apiVersion: argoproj.io/v1alpha1
+kind: EventBus
+metadata:
+  name: default
+  namespace: aiops
+spec:
+  jetstream:
+    version: "2.10.29"
+    replicas: 1
+    streamConfig: |
+      replicas: 1
+      maxAge: 168h
+      duplicates: 300s
+    persistence:
+      storageClassName: standard
+      accessMode: ReadWriteOnce
+      volumeSize: 1Gi
+    containerTemplate:
+      resources:
+        requests: { cpu: 25m, memory: 64Mi }
+        limits: { memory: 256Mi }
