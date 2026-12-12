@@ -1,0 +1,199 @@
+# promo-uplift: load-promos -> uplift-calc -> publish-results (retried twice)
+# One template per step, named after the step (pod names are <workflow>-<template>-<hash>).
+# Code is mounted from ConfigMaps created by scripts/sync_code.sh.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: promo-uplift
+  labels:
+    incident-copilot/pipeline: promo-uplift
+spec:
+  entrypoint: main
+  serviceAccountName: pipeline-runner
+  archiveLogs: true
+  ttlStrategy:
+    secondsAfterCompletion: 259200 # 3 days: workflows leave the API, archived logs stay in S3
+  podGC:
+    strategy: OnPodSuccess # failed pods are kept for inspection
+  onExit: exit-handler
+  arguments:
+    parameters:
+      - name: client
+        value: urbancart
+  volumes:
+    - name: code-common
+      configMap: { name: code-common }
+    - name: code-promo-uplift
+      configMap: { name: code-promo-uplift }
+  templates:
+    - name: main
+      steps:
+        - - name: load-promos
+            template: load-promos
+        - - name: uplift-calc
+            template: uplift-calc
+        - - name: publish-results
+            template: publish-results
+
+    - name: load-promos
+      container:
+        image: pipelines:dev
+        imagePullPolicy: IfNotPresent
+        command: [python, /code/promo_uplift/load_promos.py]
+        env: &step-env
+          - { name: CLIENT, value: "{{workflow.parameters.client}}" }
+          - { name: MARTS_BASE, value: "s3://marts" }
+          - { name: WORK_BASE, value: "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}" }
+          - { name: S3_ENDPOINT, value: "seaweedfs.storage.svc.cluster.local:8333" }
+          - { name: RESULTS_API_URL, value: "http://results-api.pl-urbancart-ns.svc.cluster.local/results" }
+          - { name: RESULTS_API_DEADLINE_S, value: "30" }
+          - name: S3_ACCESS_KEY
+            valueFrom: { secretKeyRef: { name: s3-credentials, key: accesskey } }
+          - name: S3_SECRET_KEY
+            valueFrom: { secretKeyRef: { name: s3-credentials, key: secretkey } }
+        volumeMounts: &step-mounts
+          - { name: code-common, mountPath: /code/common, readOnly: true }
+          - { name: code-promo-uplift, mountPath: /code/promo_uplift, readOnly: true }
+        resources:
+          requests: { cpu: 100m, memory: 128Mi }
+          limits: { memory: 512Mi }
+
+    - name: uplift-calc
+      container:
+        image: pipelines:dev
+        imagePullPolicy: IfNotPresent
+        command: [python, /code/promo_uplift/uplift_calc.py]
+        env: *step-env
+        volumeMounts: *step-mounts
+        resources:
+          requests: { cpu: 100m, memory: 128Mi }
+          limits: { memory: 512Mi }
+
+    - name: publish-results
+      retryStrategy:
+        limit: "2"
+        retryPolicy: Always
+        backoff: { duration: "5s", factor: "2" }
+      container:
+        image: pipelines:dev
+        imagePullPolicy: IfNotPresent
+        command: [python, /code/promo_uplift/publish_results.py]
+        env: *step-env
+        volumeMounts: *step-mounts
+        resources:
+          requests: { cpu: 100m, memory: 128Mi }
+          limits: { memory: 512Mi }
+
+    # ---- exit handler -------------------------------------------------------------
+    - name: exit-handler
+      steps:
+        - - name: record-failure
+            template: record-failure
+            when: "{{workflow.status}} != Succeeded"
+            arguments:
+              parameters:
+                - { name: failures, value: "{{workflow.failures}}" }
+        - - name: push-failure-event
+            template: push-failure-event
+            when: "{{workflow.status}} != Succeeded"
+            arguments:
+              parameters:
+                - name: final-message
+                  value: "{{steps.record-failure.outputs.parameters.final-message}}"
+
+    - name: record-failure
+      inputs:
+        parameters:
+          - name: failures
+      outputs:
+        parameters:
+          - name: final-message
+            globalName: FINAL_MESSAGE
+            valueFrom: { path: /tmp/final_message.txt }
+      script:
+        image: pipelines:dev
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - { name: FAILURES, value: "{{inputs.parameters.failures}}" }
+          - { name: WF_STATUS, value: "{{workflow.status}}" }
+        source: |
+          import json, os
+          # Argo passes {{workflow.failures}} as JSON; it may arrive encoded more than once.
+          failures = os.environ.get("FAILURES") or "[]"
+          for _ in range(3):
+              if not isinstance(failures, str):
+                  break
+              try:
+                  failures = json.loads(failures)
+              except json.JSONDecodeError:
+                  failures = []
+          if not isinstance(failures, list):
+              failures = []
+          parts = []
+          for f in failures:
+              if not isinstance(f, dict):
+                  continue
+              msg = f"{f.get('displayName')} [{f.get('templateName')}] {f.get('phase')}: {f.get('message')}"
+              if msg not in parts:
+                  parts.append(msg)
+          final = "; ".join(parts) or f"workflow {os.environ.get('WF_STATUS', 'Failed')}"
+          with open("/tmp/final_message.txt", "w") as fh:
+              fh.write(final[:4000])
+          print(f"FINAL_MESSAGE={final[:4000]}")
+
+    # Phase 2: tell the monitoring system. One ArgoWorkflowFailure custom event per failed
+    # run, POSTed to the Event API (New Relic or the mock; URL and team from the namespace's
+    # incident-monitoring ConfigMap, license key from its newrelic-license Secret).
+    # Retried with backoff: a monitoring blip must not lose the alert.
+    - name: push-failure-event
+      inputs:
+        parameters:
+          - name: final-message
+      retryStrategy:
+        limit: "4"
+        retryPolicy: Always
+        backoff: { duration: "5s", factor: "2", maxDuration: "2m" }
+      script:
+        image: pipelines:dev
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - { name: WORKFLOW_NAME, value: "{{workflow.name}}" }
+          - { name: NAMESPACE, value: "{{workflow.namespace}}" }
+          - { name: CLIENT, value: "{{workflow.parameters.client}}" }
+          - { name: PIPELINE, value: "promo-uplift" }
+          - { name: WORKFLOW_STATUS, value: "{{workflow.status}}" }
+          - { name: FINAL_MESSAGE, value: "{{inputs.parameters.final-message}}" }
+          - name: NR_EVENT_URL
+            valueFrom: { configMapKeyRef: { name: incident-monitoring, key: NR_EVENT_URL } }
+          - name: TEAM
+            valueFrom: { configMapKeyRef: { name: incident-monitoring, key: TEAM } }
+          - name: NR_LICENSE_KEY
+            valueFrom: { secretKeyRef: { name: newrelic-license, key: license-key } }
+        resources:
+          requests: { cpu: 10m, memory: 32Mi }
+          limits: { memory: 128Mi }
+        source: |
+          import json, os, urllib.error, urllib.request
+          event = {
+              "eventType": "ArgoWorkflowFailure",
+              "workflowName": os.environ["WORKFLOW_NAME"],
+              "namespace": os.environ["NAMESPACE"],
+              "team": os.environ.get("TEAM", ""),
+              "client": os.environ.get("CLIENT", ""),
+              "pipeline": os.environ.get("PIPELINE", ""),
+              "workflowStatus": os.environ.get("WORKFLOW_STATUS", "Failed"),
+              "finalMessage": os.environ.get("FINAL_MESSAGE", "")[:4000],
+          }
+          request = urllib.request.Request(
+              os.environ["NR_EVENT_URL"],
+              data=json.dumps([event]).encode(),
+              headers={"Content-Type": "application/json", "Api-Key": os.environ["NR_LICENSE_KEY"]},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  print(f"event accepted: HTTP {response.status} {response.read(200).decode()}")
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"event rejected: HTTP {exc.code} {exc.read(200).decode()}")

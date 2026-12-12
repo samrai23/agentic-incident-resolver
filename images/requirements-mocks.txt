@@ -1,0 +1,8 @@
+# Runtime pins for images/mocks.Dockerfile (versions tested together locally; all released
+# at least two weeks before they were pinned, verified 2026-12-12).
+fastapi==0.163.1
+uvicorn==0.54.0
+pydantic==2.14.3
+httpx==0.28.1
+prometheus-client==0.26.0
+python-multipart==0.0.34

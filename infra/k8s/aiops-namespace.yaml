@@ -1,0 +1,134 @@
+# aiops: where the copilot runs (Argo Events EventBus/EventSource/Sensor, triage workflows,
+# poller; MCP servers from phase 3).
+#
+# ServiceAccounts (least privilege):
+#   copilot        triage step pods + poller. Reads workflows/pods/logs cluster-wide (evidence),
+#                  reports step results in aiops (executor), nothing else.
+#   sensor-triage  the Sensor pod. May only create/get Workflows in aiops.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aiops
+  labels:
+    incident-copilot/role: aiops
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: copilot
+  namespace: aiops
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sensor-triage
+  namespace: aiops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: incident-copilot-reader
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflows", "workflowtemplates"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: incident-copilot-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: incident-copilot-reader
+subjects:
+  - kind: ServiceAccount
+    name: copilot
+    namespace: aiops
+---
+# Argo executor permissions for triage step pods (Argo Workflows >= v3.4).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: executor
+  namespace: aiops
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflowtaskresults"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: copilot-executor
+  namespace: aiops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: executor
+subjects:
+  - kind: ServiceAccount
+    name: copilot
+    namespace: aiops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: triage-submitter
+  namespace: aiops
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflows"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sensor-triage-submitter
+  namespace: aiops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: triage-submitter
+subjects:
+  - kind: ServiceAccount
+    name: sensor-triage
+    namespace: aiops
+---
+# Local-only SeaweedFS identity (see infra/k8s/seaweedfs.yaml).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: s3-credentials
+  namespace: aiops
+type: Opaque
+stringData:
+  accesskey: copilot
+  secretkey: copilot-secret
+---
+# Triage artifacts (evidence.json, diagnosis.json, actions.json) and step logs land at
+#   s3://argo-artifacts/argo-wf-artifacts/aiops/<Y>/<m>/<d>/<workflow>/<pod>/...
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifact-repositories
+  namespace: aiops
+  annotations:
+    workflows.argoproj.io/default-artifact-repository: default-v1
+data:
+  default-v1: |
+    s3:
+      bucket: argo-artifacts
+      endpoint: seaweedfs.storage.svc.cluster.local:8333
+      insecure: true
+      region: us-east-1
+      keyFormat: "argo-wf-artifacts/{{workflow.namespace}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{workflow.name}}/{{pod.name}}"
+      accessKeySecret:
+        name: s3-credentials
+        key: accesskey
+      secretKeySecret:
+        name: s3-credentials
+        key: secretkey

@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "incident-copilot"
+version = "0.1.0"
+description = "Free, local, working agentic incident-resolution platform for failed Argo Workflows pipelines."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "incident-copilot contributors" }]
+dependencies = [
+  "pydantic>=2.7,<3",
+  "pyyaml>=6.0",
+  "duckdb>=1.2,<3",
+  "pyarrow>=16",
+  "pandas>=2.2",
+  "numpy>=1.26",
+  "boto3>=1.34",
+  "reportlab>=4.2,<6",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "httpx>=0.27",
+  "prometheus-client>=0.21,<1",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2",
+  "ruff>=0.6",
+  "respx>=0.21",
+  "moto[s3,server]>=5.0",
+  "pdfplumber>=0.11",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "scripts", "sample-pipelines", "."]
+markers = [
+  "cluster: needs a running kind cluster; skipped unless RUN_CLUSTER_TESTS=1",
+]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["data", "reports"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "incident_copilot", "mocks", "_lib", "common", "sales_forecast", "promo_uplift",
+  "conftest", "inject_fault", "reset", "seed_marts", "generate_history", "render_servicenow_pdf",
+  "render_k8s", "seed_servicenow", "setup_newrelic",
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# Frozen dataclasses / FastAPI markers are safe as argument defaults.
+extend-immutable-calls = [
+  "incident_copilot.clients._http.RetryPolicy",
+  "fastapi.Query", "fastapi.Body", "fastapi.Header", "fastapi.Form", "fastapi.Depends",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011"]
+# Narrative incident text (RCAs, work notes) reads better unwrapped.
+"scripts/_lib/history.py" = ["E501"]
+# Inline HTML for the mock web UIs.
+"mocks/*/app.py" = ["E501"]
