@@ -8,13 +8,13 @@ from datetime import timezone
 
 import pytest
 
-from incident_copilot.logging_setup import JsonFormatter, bind_run_id, current_run_id
-from incident_copilot.models import (
+from pipeline.logging_setup import JsonFormatter, bind_run_id, current_run_id
+from pipeline.models import (
     ArgoWorkflowFailureEvent,
     IssueWebhookPayload,
     NewRelicIssue,
 )
-from incident_copilot.settings import MissingSettings, load_settings, parse_env_file
+from pipeline.settings import MissingSettings, load_settings, parse_env_file
 
 
 def test_require_names_every_missing_variable() -> None:
@@ -92,7 +92,7 @@ def test_payload_param_survives_double_encoding() -> None:
     once = json.dumps(body)
     for raw in (once, json.dumps(once)):
         p = IssueWebhookPayload.parse_param(raw)
-        assert p.title == "x\ny" and p.inc_number is None
+        assert p.title == "x\ny" and p.incident_id is None
 
 
 def test_nerdgraph_issue_normalises_lists() -> None:
@@ -108,16 +108,16 @@ def test_nerdgraph_issue_normalises_lists() -> None:
     )
     hook = issue.to_webhook("INC0010001")
     assert hook.title == "wf in ns failed for team : t" and hook.entity_names == []
-    assert hook.inc_number == "INC0010001"
+    assert hook.incident_id == "INC0010001"
 
 
 def test_json_logs_carry_run_id_and_extras() -> None:
     fmt = JsonFormatter("test")
     record = logging.LogRecord("x", logging.INFO, __file__, 1, "hello %s", ("w",), None)
     record.issue_id = "i1"
-    with bind_run_id("triage-i1"):
-        assert current_run_id() == "triage-i1"
+    with bind_run_id("aiops-pipeline-i1"):
+        assert current_run_id() == "aiops-pipeline-i1"
         line = json.loads(fmt.format(record))
     assert current_run_id() is None
-    assert line["run_id"] == "triage-i1" and line["msg"] == "hello w"
+    assert line["run_id"] == "aiops-pipeline-i1" and line["msg"] == "hello w"
     assert line["issue_id"] == "i1" and line["service"] == "test"

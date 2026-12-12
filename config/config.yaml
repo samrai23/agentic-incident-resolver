@@ -1,0 +1,39 @@
+# Non-secret configuration (the v3 `config/config.yaml`). Secrets live only in `.env`.
+#
+# Precedence: process environment > .env > this file > code defaults. Every leaf key is a
+# Settings field (pipeline/settings.py), so any value here can be overridden by the
+# upper-cased environment variable, e.g. ROUTER_THRESHOLD=0.8. Unknown keys are an error.
+# Which backends are real (New Relic, ServiceNow) is chosen in .env, per deployment.
+
+storage:
+  s3_endpoint: http://localhost:8333
+  artifacts_bucket: argo-artifacts
+  artifacts_root: argo-wf-artifacts # {root}/{namespace}/{Y}/{m}/{d}/{workflow}/{pod}/main.log
+  marts_bucket: marts
+  archive_bucket: investigations
+  kb_bucket: knowledge-base
+
+pipeline:
+  triage_namespace: aiops
+  router_threshold: 0.75 # v3 similarity_threshold; recalibrated by the eval harness
+  top_k: 5
+  date_window_days: 2 # S3 archive scan: +/- days around the incident
+  # Exit-handler steps that report a failure but never cause it.
+  steps_to_ignore: [record-failure, push-failure-event]
+  log_window_lines: 100 # lines kept around a traceback in the LLM context
+  holmes_timeout_s: 300
+
+argo:
+  argo_base_url: https://localhost:2746
+  argo_verify_tls: false # self-signed TLS on the local Argo server
+
+monitoring:
+  new_relic_region: US
+  poll_interval_s: 60
+  poll_ledger_path: data/runs/poller-ledger.sqlite
+
+knowledge_base:
+  embedding_model: BAAI/bge-small-en-v1.5
+
+logging:
+  log_level: INFO

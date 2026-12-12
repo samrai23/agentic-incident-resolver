@@ -1,0 +1,76 @@
+# Per-client namespace. Rendered by scripts/setup_dev_env.sh with sed:
+#   __CLIENT__ -> client name (e.g. freshmart)      __TEAM__ -> owning team (e.g. forecasting)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pl-__CLIENT__-ns
+  labels:
+    incident-copilot/client: __CLIENT__
+    incident-copilot/team: __TEAM__
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pipeline-runner
+  namespace: pl-__CLIENT__-ns
+---
+# Minimum executor permissions for Argo Workflows >= v3.4 (verified against v4.1.6 docs).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: executor
+  namespace: pl-__CLIENT__-ns
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflowtaskresults"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-runner-executor
+  namespace: pl-__CLIENT__-ns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: executor
+subjects:
+  - kind: ServiceAccount
+    name: pipeline-runner
+    namespace: pl-__CLIENT__-ns
+---
+# Local-only SeaweedFS identity (see k8s/seaweedfs.yaml).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: s3-credentials
+  namespace: pl-__CLIENT__-ns
+type: Opaque
+stringData:
+  accesskey: copilot
+  secretkey: copilot-secret
+---
+# Namespace-default artifact repository. Archived step logs land at
+#   s3://argo-artifacts/argo-wf-artifacts/<ns>/<Y>/<m>/<d>/<workflow>/<pod>/main.log
+# The date is the workflow's *creation* (submission) date, so retries share a folder.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifact-repositories
+  namespace: pl-__CLIENT__-ns
+  annotations:
+    workflows.argoproj.io/default-artifact-repository: default-v1
+data:
+  default-v1: |
+    s3:
+      bucket: argo-artifacts
+      endpoint: seaweedfs.storage.svc.cluster.local:8333
+      insecure: true
+      region: us-east-1
+      keyFormat: "argo-wf-artifacts/{{workflow.namespace}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{workflow.name}}/{{pod.name}}"
+      accessKeySecret:
+        name: s3-credentials
+        key: accesskey
+      secretKeySecret:
+        name: s3-credentials
+        key: secretkey

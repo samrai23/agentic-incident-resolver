@@ -1,0 +1,138 @@
+# aiops-incident-pipeline (namespace aiops): the online path of the v3 design.
+#
+#   parse-inc      step0  webhook payload -> IncidentContext            incident.json
+#   investigate    2-4    RAG retrieve, score/route, Gemini | HolmesGPT  rca.json      (phase 5)
+#   merge-fanout   step5  archive, notify, ServiceNow writeback, ...     actions.json  (phase 6)
+#
+# Submitted by the Sensor (webhook) or the poller (NerdGraph), always named
+# aiops-pipeline-<issueId>, with the webhook body as parameter `webhook-payload`.
+#
+# Unlike a single-container pipeline, each step is its own pod with its own retry policy,
+# and steps hand over typed JSON artifacts through S3. A failed `investigate` can be
+# retried, or re-run later, without collecting again. run_id is the workflow name and
+# appears in every artifact and log line.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: aiops-incident-pipeline
+  namespace: aiops
+  labels:
+    incident-copilot/component: aiops-pipeline
+spec:
+  entrypoint: pipeline
+  serviceAccountName: copilot
+  # One non-root identity for every container in the pod. Without it Argo's init
+  # container writes input artifacts as another user and the step (uid 10001, from the
+  # image) gets "Permission denied" reading its input artifact.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: { type: RuntimeDefault }
+  archiveLogs: true
+  activeDeadlineSeconds: 1800 # a stuck run never takes more than 30 min
+  ttlStrategy:
+    secondsAfterCompletion: 604800 # 7 days in the API; artifacts and logs stay in S3
+  podGC:
+    strategy: OnPodSuccess
+  arguments:
+    parameters:
+      - name: webhook-payload
+  templates:
+    - name: pipeline
+      steps:
+        - - name: parse-inc
+            template: parse-inc
+        - - name: investigate
+            template: investigate
+            arguments:
+              artifacts:
+                - { name: incident, from: "{{steps.parse-inc.outputs.artifacts.incident}}" }
+        - - name: merge-fanout
+            template: merge-fanout
+            arguments:
+              artifacts:
+                - { name: rca, from: "{{steps.investigate.outputs.artifacts.rca}}" }
+
+    - name: parse-inc
+      # Exit code 2 = invalid input: retrying can't help, so it is not retried.
+      retryStrategy: &retry
+        limit: "2"
+        retryPolicy: Always
+        expression: 'lastRetry.status == "Error" or (lastRetry.status == "Failed" and asInt(lastRetry.exitCode) != 2)'
+        backoff: { duration: "10s", factor: "2", maxDuration: "5m" }
+      container:
+        image: aiops-pipeline:dev
+        imagePullPolicy: IfNotPresent
+        command: [python, -m, pipeline.steps.step0_parse_inc, --out, /tmp/out/incident.json]
+        env: &step-env
+          - { name: RUN_ID, value: "{{workflow.name}}" }
+          - { name: WEBHOOK_PAYLOAD, value: "{{workflow.parameters.webhook-payload}}" }
+          - { name: LOG_LEVEL, value: INFO }
+        envFrom: &step-envfrom
+          - configMapRef: { name: copilot-config }
+          - secretRef: { name: copilot-secrets }
+        resources: &step-resources
+          requests: { cpu: 50m, memory: 96Mi }
+          limits: { memory: 512Mi }
+        volumeMounts: &step-mounts
+          - { name: out, mountPath: /tmp/out }
+      volumes: &step-volumes
+        - name: out
+          emptyDir: {}
+      outputs:
+        artifacts:
+          - name: incident
+            path: /tmp/out/incident.json
+            archive: { none: {} }
+
+    - name: investigate
+      retryStrategy: *retry
+      inputs:
+        artifacts:
+          - { name: incident, path: /tmp/in/incident.json }
+      container:
+        image: aiops-pipeline:dev
+        imagePullPolicy: IfNotPresent
+        command:
+          - python
+          - -m
+          - pipeline.steps.investigate
+          - --incident=/tmp/in/incident.json
+          - --out=/tmp/out/rca.json
+        env: *step-env
+        envFrom: *step-envfrom
+        resources: *step-resources
+        volumeMounts: *step-mounts
+      volumes: *step-volumes
+      outputs:
+        artifacts:
+          - name: rca
+            path: /tmp/out/rca.json
+            archive: { none: {} }
+
+    - name: merge-fanout
+      retryStrategy: *retry
+      inputs:
+        artifacts:
+          - { name: rca, path: /tmp/in/rca.json }
+      container:
+        image: aiops-pipeline:dev
+        imagePullPolicy: IfNotPresent
+        command:
+          - python
+          - -m
+          - pipeline.steps.step5_merge_fanout
+          - --rca=/tmp/in/rca.json
+          - --out=/tmp/out/actions.json
+        env: *step-env
+        envFrom: *step-envfrom
+        resources: *step-resources
+        volumeMounts: *step-mounts
+      volumes: *step-volumes
+      outputs:
+        artifacts:
+          - name: actions
+            path: /tmp/out/actions.json
+            archive: { none: {} }

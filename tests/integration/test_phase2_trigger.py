@@ -2,7 +2,8 @@
 
 A real broken pipeline must produce, with no human involved:
   pipeline exit handler -> ArgoWorkflowFailure event -> mock observability issue (ACTIVATED)
-  -> ITSM incident (INC) -> webhook -> Argo Events Sensor -> exactly ONE triage workflow
+  -> ITSM incident (INC) -> webhook -> Argo Events Sensor
+  -> exactly ONE aiops-incident-pipeline workflow
   (within 60 s of the issue), whose three stub steps succeed and pass artifacts along.
 Then: duplicates and forged webhooks start nothing, and the poller covers a lost webhook.
 Takes ~6-8 minutes.
@@ -22,13 +23,13 @@ import pytest
 
 from _lib.paths import ROOT
 from _lib.shell import bash_exe
-from incident_copilot.clients.servicenow import HttpServiceNowClient
-from incident_copilot.settings import load_settings
+from pipeline.clients.servicenow import HttpServiceNowClient
+from pipeline.settings import load_settings
 
 pytestmark = pytest.mark.cluster
 PY = sys.executable
 NR = "http://localhost:9000"
-WEBHOOK = "http://localhost:12000/newrelic"
+WEBHOOK = "http://localhost:12000/nr-alert"
 KCTX = "kind-incident-copilot"
 T = TypeVar("T")
 
@@ -160,7 +161,7 @@ def test_failure_creates_issue_incident_and_exactly_one_triage(http, argo, itsm)
     [run] = wait_for("triage workflow", lambda: triage_runs(argo, issue["issue_id"]), 60)
     assert time.monotonic() - opened < 60, "triage must start within 1 minute of the issue"
     name = run["metadata"]["name"]
-    assert name == f"triage-{issue['issue_id'].lower()}"
+    assert name == f"aiops-pipeline-{issue['issue_id'].lower()}"
     assert run["metadata"]["labels"]["incident-copilot/trigger"] == "sensor"
 
     final = wait_for(
@@ -171,9 +172,10 @@ def test_failure_creates_issue_incident_and_exactly_one_triage(http, argo, itsm)
     )
     assert final == "Succeeded"
     actions = s3_artifact(name, "actions.json")
-    assert actions["run_id"] == name and actions["incident"]["inc_number"] == inc.number
-    evidence = s3_artifact(name, "evidence.json")
-    assert evidence["payload"]["issue_id"] == issue["issue_id"]  # artifacts use field names
+    assert actions["run_id"] == name and actions["incident"]["inc_id"] == inc.number
+    incident = s3_artifact(name, "incident.json")
+    assert incident["payload"]["issue_id"] == issue["issue_id"]  # artifacts use field names
+    assert incident["incident"]["nr_issue_id"] == issue["issue_id"]
     STATE.update(issue=issue, triage=name)
 
 
@@ -218,7 +220,7 @@ def test_poller_covers_a_lost_webhook(http, argo):
     [run] = wait_for("poller-submitted triage", lambda: triage_runs(argo, issue["issue_id"]), 120)
     assert run["metadata"]["labels"]["incident-copilot/trigger"] == "poller"
     payload = json.loads(run["spec"]["arguments"]["parameters"][0]["value"])
-    assert payload["incNumber"] == issue["inc_number"]  # found via correlation id
+    assert payload["incidentId"] == issue["inc_number"]  # found via correlation id
 
     # the poller keeps polling; the earlier (sensor-triggered) issue must not be resubmitted
     time.sleep(20)

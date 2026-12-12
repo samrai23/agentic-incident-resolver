@@ -13,7 +13,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 load_dotenv
 
 need cloudflared curl
-curl -fsS -o /dev/null -X POST "http://localhost:12000/newrelic" -d '{}' \
+curl -fsS -o /dev/null -X POST "http://localhost:12000/nr-alert" -d '{}' \
   || die "Argo Events webhook is not reachable on localhost:12000 (run make cluster-up)"
 
 LOGFILE="$(mktemp)"
@@ -30,9 +30,9 @@ for _ in $(seq 1 60); do
 done
 [[ -n "$URL" ]] || die "no tunnel URL after 60s; see cloudflared output above"
 
-log "webhook URL for New Relic: ${URL}/newrelic"
+log "webhook URL for New Relic: ${URL}/nr-alert"
 if [[ "${1:-}" == "--configure" ]]; then
-  "$PY" "$ROOT/scripts/setup_newrelic.py" --webhook-url "${URL}/newrelic"
+  "$PY" "$ROOT/scripts/setup_newrelic.py" --webhook-url "${URL}/nr-alert"
 fi
 log "tunnel open (Ctrl-C to close)"
 wait "$PID"

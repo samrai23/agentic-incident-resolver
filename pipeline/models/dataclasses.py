@@ -1,0 +1,406 @@
+"""Data contracts between modules (v3 names; BUILD_SPEC section 6 and 2a).
+
+Every boundary (step → step, client → caller, mock → client) passes one of these models;
+no raw dicts cross a module boundary.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+__all__ = [
+    "ActionResult",
+    "ArgoWorkflowFailureEvent",
+    "Category",
+    "CodeChange",
+    "DataQualityFinding",
+    "DeployChange",
+    "FailedNode",
+    "FailureKind",
+    "FetchContextOutput",
+    "HistoricalIncident",
+    "IncidentContext",
+    "InvestigateOutput",
+    "IssueWebhookPayload",
+    "MergeFanoutOutput",
+    "NewRelicIssue",
+    "ParseIncOutput",
+    "RCAResponse",
+    "SNIncident",
+    "SNIncidentCreate",
+    "StepName",
+    "StepOutput",
+    "WorkflowFailure",
+]
+
+Category = Literal[
+    "data_issue",
+    "schema_change",
+    "resource_limits",
+    "code_defect",
+    "dependency_outage",
+    "access_permissions",
+    "platform_infra",
+    "unknown",
+]
+
+
+# =========================================================================== core models
+# Names follow the v3 production design (IncidentContext, WorkflowFailure, RCAResponse);
+# they are Pydantic models rather than dataclasses so every boundary is validated.
+class IncidentContext(BaseModel):
+    """One incident as the triage pipeline sees it (built by step0 from the webhook)."""
+
+    run_id: str
+    source: Literal["newrelic", "newrelic_mock", "manual"]
+    nr_issue_id: str  # New Relic issue id (the dedupe key of a triage run)
+    nr_alert_id: str | None = None  # alert policy id/name, when the webhook carries it
+    inc_id: str | None  # ServiceNow INC number, e.g. INC0012345
+    short_desc: str
+    description: str
+    workflow_run: str | None  # "sales-forecast-x7k2p"
+    namespace: str | None  # "pl-freshmart-ns"
+    client: str | None
+    team: str | None
+    pipeline: str | None
+    opened_at: datetime
+
+
+class FailedNode(BaseModel):
+    node_id: str
+    step: str
+    template: str
+    phase: Literal["Failed", "Error"]
+    exit_code: int | None
+    termination_reason: str | None  # "OOMKilled", "Error", …
+    message: str | None
+    attempt: int
+    started_at: datetime | None
+    finished_at: datetime | None
+    pod_name: str | None = None
+    log_key: str | None  # S3 key of the archived main.log
+
+
+class DataQualityFinding(BaseModel):
+    table: str
+    check: Literal["freshness", "missing_periods", "row_count", "nulls", "schema_diff"]
+    passed: bool
+    detail: str
+
+
+class DeployChange(BaseModel):
+    sha: str
+    author: str
+    committed_at: datetime
+    message: str
+    files: list[str]  # only files under the failing pipeline's dir
+
+
+FailureKind = Literal["python_exception", "oom_killed", "image_pull", "timeout", "unknown"]
+
+
+class WorkflowFailure(BaseModel):
+    """All evidence for one failed pipeline run (step1 output; the RCA input).
+
+    Built from an allow-list of fields only: never workflow arguments, labels or
+    annotations.
+    """
+
+    inc_context: IncidentContext
+    source: Literal["argo_api", "s3_archive", "none"]
+    workflow_phase: str | None
+    final_message: str | None
+    failed_nodes: list[FailedNode]
+    primary: FailedNode | None
+    failed_step: str  # primary step, "" when nothing failed visibly
+    failed_pod: str | None
+    failure_kind: FailureKind
+    error_signature: str = Field(max_length=4000)  # normalised
+    traceback: str = Field(max_length=8000)  # LLM context window (header + log excerpt)
+    error_lines: list[str]
+    warn_lines: list[str]
+    stack_files: list[str]
+    log_path: str | None  # s3://… of the primary node's log
+    data_quality: list[DataQualityFinding]
+    recent_deploys: list[DeployChange]
+    enriched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class HistoricalIncident(BaseModel):
+    inc_id: str
+    created_at: datetime
+    pipeline: str | None
+    failed_step: str | None
+    error_signature: str
+    root_cause_category: str
+    rca: str
+    steps_to_resolve: str
+    dense_cosine: float
+    fused_score: float
+
+
+class CodeChange(BaseModel):
+    path: str
+    description: str
+    new_content: str
+
+
+class RCAResponse(BaseModel):
+    """The normalised result of either investigation path (step4a/4b → merger)."""
+
+    inc_id: str | None
+    root_cause: str
+    fix_steps: list[str]
+    confidence: float = Field(ge=0, le=1)
+    source_path: Literal["gemini_high_conf", "holmesgpt_low_conf", "react_low_conf", "none"]
+    similar_incs: list[str]
+    similarity: float | None  # dense cosine of the top hit
+    category: Category
+    failed_step: str
+    risk: Literal["Low", "Medium", "High", "Critical"] | None = None
+    data_quality_impact: str | None = None
+    evidence_refs: list[str]
+    code_change: CodeChange | None
+    needs_human: bool
+    llm_calls: int
+    tool_calls: list[str]  # MCP tools used (novel path)
+    raw_llm_output: str = ""
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ActionResult(BaseModel):
+    archive_uri: str | None
+    notification: str | None
+    servicenow_updated: bool
+    ticket_url: str | None
+    ticket_system: Literal["jira", "github_issues", "none"]
+    pr_url: str | None
+    skipped: dict[str, str]  # action → reason
+
+
+# =========================================================================== phase 2 wire formats
+def _epoch_ms(value: Any) -> int:
+    """Accept epoch ms (NR's format), epoch seconds, or an ISO timestamp."""
+    if isinstance(value, bool):
+        raise ValueError("createdAt must be a timestamp")
+    if isinstance(value, int | float):
+        return int(value if value > 10**11 else value * 1000)
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        if text.isdigit():
+            return _epoch_ms(int(text))
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    raise ValueError("createdAt must be a timestamp")
+
+
+def _as_text(value: Any) -> str:
+    """NerdGraph returns title/description as `[String!]`; webhooks send a string."""
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        return "\n".join(str(v) for v in value if v is not None)
+    return str(value)
+
+
+class ArgoWorkflowFailureEvent(BaseModel):
+    """One custom event pushed by a pipeline's exit handler to the Event API."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    event_type: Literal["ArgoWorkflowFailure"] = Field(
+        default="ArgoWorkflowFailure", alias="eventType"
+    )
+    workflow_name: str = Field(alias="workflowName", min_length=1)
+    namespace: str = Field(min_length=1)
+    team: str = ""
+    client: str = ""
+    pipeline: str = ""
+    final_message: str = Field(default="", alias="finalMessage", max_length=4096)
+    workflow_status: str = Field(default="Failed", alias="workflowStatus")
+
+
+class IssueWebhookPayload(BaseModel):
+    """Body of the issue webhook (New Relic workflow → Argo Events EventSource)."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    issue_id: str = Field(alias="issueId", min_length=1)
+    title: str
+    description: str = ""
+    state: str
+    created_at: int = Field(alias="createdAt")  # epoch ms
+    incident_id: str | None = Field(
+        default=None,
+        alias="incidentId",
+        validation_alias=AliasChoices("incidentId", "incNumber"),
+    )  # ServiceNow INC number, when the sender knows it
+    condition_name: str | None = Field(default=None, alias="conditionName")
+    alert_policy_id: str | None = Field(default=None, alias="alertPolicyId")
+    entity_names: list[str] = Field(default_factory=list, alias="entityNames")
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _created(cls, v: Any) -> int:
+        return _epoch_ms(v)
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def _text(cls, v: Any) -> str:
+        return _as_text(v)
+
+    @field_validator("incident_id", "condition_name", "alert_policy_id", mode="before")
+    @classmethod
+    def _opt_text(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        if isinstance(v, list):  # Handlebars accumulations arrive as lists
+            v = v[0] if v else ""
+        return str(v).strip() or None
+
+    @classmethod
+    def parse_param(cls, raw: str) -> IssueWebhookPayload:
+        """Parse the `webhook-payload` workflow parameter (JSON, possibly double-encoded)."""
+        value: Any = raw
+        for _ in range(3):
+            if not isinstance(value, str):
+                break
+            value = json.loads(value)
+        return cls.model_validate(value)
+
+    @property
+    def created_dt(self) -> datetime:
+        return datetime.fromtimestamp(self.created_at / 1000, tz=timezone.utc)
+
+    def wire(self) -> dict[str, Any]:
+        return self.model_dump(by_alias=True)
+
+
+class NewRelicIssue(BaseModel):
+    """An AI issue as returned by NerdGraph (`actor.account.aiIssues.issues.issues[]`)."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    issue_id: str = Field(alias="issueId")
+    title: str
+    description: str = ""
+    state: str
+    priority: str | None = None
+    created_at: int = Field(alias="createdAt")
+    entity_names: list[str] = Field(default_factory=list, alias="entityNames")
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def _text(cls, v: Any) -> str:
+        return _as_text(v)
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _created(cls, v: Any) -> int:
+        return _epoch_ms(v)
+
+    @field_validator("entity_names", mode="before")
+    @classmethod
+    def _entities(cls, v: Any) -> list[str]:
+        return [str(x) for x in (v or [])]
+
+    def to_webhook(self, incident_id: str | None = None) -> IssueWebhookPayload:
+        return IssueWebhookPayload(
+            issueId=self.issue_id,
+            title=self.title,
+            description=self.description,
+            state=self.state,
+            createdAt=self.created_at,
+            incidentId=incident_id,
+            entityNames=self.entity_names,
+        )
+
+
+class SNIncident(BaseModel):
+    """The `incident` fields this project reads/writes through the Table API."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    sys_id: str
+    number: str
+    short_description: str = ""
+    description: str = ""
+    state: str = "1"
+    severity: str = ""
+    correlation_id: str = ""
+    close_code: str = ""
+    close_notes: str = ""
+    work_notes: str = ""
+    u_root_cause_category: str | None = None
+    u_steps_to_resolve: str | None = None
+    u_ai_suggested_rca: str | None = None
+    sys_created_on: str = ""
+    sys_updated_on: str = ""
+
+    @property
+    def resolved(self) -> bool:
+        return self.state in {"6", "7"}
+
+
+class SNIncidentCreate(BaseModel):
+    short_description: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    severity: str = "2"
+    impact: str = "2"
+    urgency: str = "2"
+    correlation_id: str = ""
+    correlation_display: str = ""
+    caller_id: str = ""
+    assignment_group: str = ""
+    category: str = "software"
+
+
+# =========================================================================== triage step artifacts
+StepName = Literal["parse-inc", "fetch-context", "investigate", "merge-fanout"]
+
+
+class StepOutput(BaseModel):
+    """Common envelope of every artifact a triage step writes."""
+
+    run_id: str
+    step: StepName
+    stage: Literal["stub", "real"] = "real"
+    produced_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    notes: list[str] = Field(default_factory=list)
+
+
+class ParseIncOutput(StepOutput):
+    """step0 → incident.json"""
+
+    step: Literal["parse-inc"] = "parse-inc"
+    incident: IncidentContext
+    payload: IssueWebhookPayload
+
+
+class FetchContextOutput(StepOutput):
+    """step1 → workflow_failure.json"""
+
+    step: Literal["fetch-context"] = "fetch-context"
+    failure: WorkflowFailure
+
+
+class InvestigateOutput(StepOutput):
+    """steps 2-4 → rca.json"""
+
+    step: Literal["investigate"] = "investigate"
+    incident: IncidentContext
+    rca: RCAResponse | None = None
+
+
+class MergeFanoutOutput(StepOutput):
+    """step5 → actions.json"""
+
+    step: Literal["merge-fanout"] = "merge-fanout"
+    incident: IncidentContext
+    actions: ActionResult

@@ -12,7 +12,8 @@ import yaml
 from _lib.catalog import ALL_SCENARIO_KEYS, PIPELINES
 
 ROOT = Path(__file__).resolve().parents[2]
-INFRA = ROOT / "infra"
+K8S = ROOT / "k8s"
+ARGO = ROOT / "argo"
 KEY_FORMAT = (
     "argo-wf-artifacts/{{workflow.namespace}}/{{workflow.creationTimestamp.Y}}/"
     "{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{workflow.name}}/{{pod.name}}"
@@ -24,14 +25,14 @@ def _docs(path: Path) -> list[dict]:
 
 
 def test_every_manifest_parses():
-    files = list(INFRA.rglob("*.yaml"))
+    files = list(K8S.rglob("*.yaml")) + list(ARGO.rglob("*.yaml"))
     assert files
     for f in files:
         _docs(f)
 
 
 def test_kind_port_mappings():
-    cfg = _docs(INFRA / "kind-cluster.yaml")[0]
+    cfg = _docs(K8S / "kind-cluster.yaml")[0]
     assert cfg["name"] == "incident-copilot"
     ports = {m["hostPort"]: m["containerPort"] for m in cfg["nodes"][0]["extraPortMappings"]}
     assert set(ports) == {2746, 8333, 9000, 9100, 12000}
@@ -42,7 +43,7 @@ def test_kind_port_mappings():
 
 @pytest.mark.parametrize("name", sorted(PIPELINES))
 def test_workflow_template_shape(name):
-    wt = _docs(INFRA / "argo" / "workflow-templates" / f"{name}.yaml")[0]
+    wt = _docs(ARGO / "pipelines" / f"{name}.yaml")[0]
     spec = wt["spec"]
     assert wt["kind"] == "WorkflowTemplate" and wt["metadata"]["name"] == name
     assert spec["archiveLogs"] is True
@@ -71,13 +72,13 @@ def test_workflow_template_shape(name):
 
 
 def test_publish_results_retries_twice():
-    wt = _docs(INFRA / "argo" / "workflow-templates" / "promo-uplift.yaml")[0]
+    wt = _docs(ARGO / "pipelines" / "promo-uplift.yaml")[0]
     t = next(t for t in wt["spec"]["templates"] if t["name"] == "publish-results")
     assert t["retryStrategy"]["limit"] == "2"
 
 
 def test_artifact_repository_key_format():
-    docs = _docs(INFRA / "k8s" / "client-namespace.template.yaml")
+    docs = _docs(K8S / "client-namespace.template.yaml")
     cm = next(d for d in docs if d["kind"] == "ConfigMap")
     key = cm["metadata"]["annotations"]["workflows.argoproj.io/default-artifact-repository"]
     repo = yaml.safe_load(cm["data"][key])
@@ -88,14 +89,14 @@ def test_artifact_repository_key_format():
 
 
 def test_buckets_job_creates_all_buckets():
-    job = _docs(INFRA / "k8s" / "buckets-job.yaml")[0]
+    job = _docs(K8S / "buckets-job.yaml")[0]
     script = job["spec"]["template"]["spec"]["containers"][0]["args"][0]
     for b in ("argo-artifacts", "marts", "investigations", "knowledge-base"):
         assert b in script
 
 
 def test_no_scenario_names_in_workflow_definitions():
-    for f in (INFRA / "argo").rglob("*.yaml"):
+    for f in ARGO.rglob("*.yaml"):
         text = f.read_text(encoding="utf-8")
         for key in ALL_SCENARIO_KEYS:
             assert not re.search(rf"(?<![A-Za-z0-9_]){key}(?![A-Za-z0-9_])", text, re.I), (f, key)
@@ -109,7 +110,7 @@ def test_record_failure_script_builds_final_message(name, encodings, tmp_path, m
     import subprocess
     import sys
 
-    wt = _docs(INFRA / "argo" / "workflow-templates" / f"{name}.yaml")[0]
+    wt = _docs(ARGO / "pipelines" / f"{name}.yaml")[0]
     source = next(t for t in wt["spec"]["templates"] if t["name"] == "record-failure")["script"][
         "source"
     ]

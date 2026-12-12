@@ -6,11 +6,11 @@ import httpx
 import pytest
 import respx
 
-from incident_copilot.clients._http import RetryPolicy, UpstreamError
-from incident_copilot.clients.argo import HttpArgoClient
-from incident_copilot.clients.newrelic import NerdGraphClient, build_issues_query
-from incident_copilot.clients.servicenow import FakeServiceNowClient, HttpServiceNowClient
-from incident_copilot.models import SNIncidentCreate
+from pipeline.clients._http import RetryPolicy, UpstreamError
+from pipeline.clients.argo import HttpArgoClient
+from pipeline.clients.newrelic import NerdGraphClient, build_issues_query
+from pipeline.clients.servicenow import FakeServiceNowClient, HttpServiceNowClient
+from pipeline.models import SNIncidentCreate
 
 FAST = RetryPolicy(attempts=3, base_delay_s=0, max_delay_s=0)
 SN = "https://dev000.service-now.example"

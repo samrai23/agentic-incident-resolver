@@ -1,0 +1,44 @@
+# aiops: where the incident pipeline runs (Argo Events EventBus/EventSource/Sensor,
+# aiops-incident-pipeline workflows, poller, MCP servers). Namespace-level config:
+# S3 credentials and the default artifact repository for workflows in aiops.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aiops
+  labels:
+    incident-copilot/role: aiops
+---
+# Local-only SeaweedFS identity (see k8s/seaweedfs.yaml).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: s3-credentials
+  namespace: aiops
+type: Opaque
+stringData:
+  accesskey: copilot
+  secretkey: copilot-secret
+---
+# Triage artifacts (evidence.json, diagnosis.json, actions.json) and step logs land at
+#   s3://argo-artifacts/argo-wf-artifacts/aiops/<Y>/<m>/<d>/<workflow>/<pod>/...
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifact-repositories
+  namespace: aiops
+  annotations:
+    workflows.argoproj.io/default-artifact-repository: default-v1
+data:
+  default-v1: |
+    s3:
+      bucket: argo-artifacts
+      endpoint: seaweedfs.storage.svc.cluster.local:8333
+      insecure: true
+      region: us-east-1
+      keyFormat: "argo-wf-artifacts/{{workflow.namespace}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{workflow.name}}/{{pod.name}}"
+      accessKeySecret:
+        name: s3-credentials
+        key: accesskey
+      secretKeySecret:
+        name: s3-credentials
+        key: secretkey

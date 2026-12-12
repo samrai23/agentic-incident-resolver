@@ -37,11 +37,12 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["."]
+include = ["pipeline*", "mcp_servers*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "scripts", "sample-pipelines", "."]
+pythonpath = [".", "scripts", "sample-pipelines"]
 markers = [
   "cluster: needs a running kind cluster; skipped unless RUN_CLUSTER_TESTS=1",
 ]
@@ -58,7 +59,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
-  "incident_copilot", "mocks", "_lib", "common", "sales_forecast", "promo_uplift",
+  "pipeline", "mcp_servers", "mocks", "_lib", "common", "sales_forecast", "promo_uplift",
   "conftest", "inject_fault", "reset", "seed_marts", "generate_history", "render_servicenow_pdf",
   "render_k8s", "seed_servicenow", "setup_newrelic",
 ]
@@ -66,7 +67,7 @@ known-first-party = [
 [tool.ruff.lint.flake8-bugbear]
 # Frozen dataclasses / FastAPI markers are safe as argument defaults.
 extend-immutable-calls = [
-  "incident_copilot.clients._http.RetryPolicy",
+  "pipeline.clients._http.RetryPolicy",
   "fastapi.Query", "fastapi.Body", "fastapi.Header", "fastapi.Form", "fastapi.Depends",
 ]
 

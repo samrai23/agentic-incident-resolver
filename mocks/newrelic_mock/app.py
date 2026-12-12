@@ -40,11 +40,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from prometheus_client import CollectorRegistry, Counter, Gauge
 from pydantic import BaseModel
 
-from incident_copilot.clients.servicenow import HttpServiceNowClient, ServiceNowClient
-from incident_copilot.logging_setup import configure_logging
 from mocks._common import FaultConfig, FaultInjector, esc, instrument, metrics_response, page
 from mocks.newrelic_mock.outbox import SINGLE_TRY, OutboxWorker, WebhookConfig
 from mocks.newrelic_mock.store import ObservabilityStore, now_ms
+from pipeline.clients.servicenow import HttpServiceNowClient, ServiceNowClient
+from pipeline.logging_setup import configure_logging
 
 log = logging.getLogger("mocks.newrelic")
 
@@ -164,7 +164,7 @@ def create_app(
         WebhookConfig(
             url=env.get(
                 "WEBHOOK_URL",
-                "http://newrelic-eventsource-svc.aiops.svc.cluster.local:12000/newrelic",
+                "http://new-relic-webhook-eventsource-svc.aiops.svc.cluster.local:12000/nr-alert",
             ),
             secret=env.get("WEBHOOK_SHARED_SECRET", ""),
         ),

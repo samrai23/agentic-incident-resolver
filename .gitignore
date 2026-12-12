@@ -22,7 +22,7 @@ data/**
 !data/**/.gitkeep
 
 # Rendered secrets / scratch
-infra/k8s/*.rendered.yaml
+k8s/*.rendered.yaml
 *.log
 
 # OS / editor

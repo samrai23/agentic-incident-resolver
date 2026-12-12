@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from incident_copilot.clients.argo import FakeArgoClient
-from incident_copilot.clients.newrelic import FakeNewRelicClient
-from incident_copilot.clients.servicenow import FakeServiceNowClient
-from incident_copilot.models import IssueWebhookPayload, NewRelicIssue, SNIncidentCreate
-from incident_copilot.monitoring.poller import Ledger, Poller
-from incident_copilot.triage_submission import (
+from pipeline.clients.argo import FakeArgoClient
+from pipeline.clients.newrelic import FakeNewRelicClient
+from pipeline.clients.servicenow import FakeServiceNowClient
+from pipeline.models import IssueWebhookPayload, NewRelicIssue, SNIncidentCreate
+from pipeline.monitoring.poller import Ledger, Poller
+from pipeline.triage_submission import (
     ISSUE_ID_PATTERN,
     PAYLOAD_PARAM,
     SENSOR_NAME_TEMPLATE,
@@ -39,7 +39,7 @@ def issue(issue_id: str, state: str = "ACTIVATED", created: int = 1765400000000)
 
 
 def test_workflow_name_is_deterministic_and_valid() -> None:
-    assert triage_workflow_name(UUID) == "triage-" + UUID.lower()
+    assert triage_workflow_name(UUID) == "aiops-pipeline-" + UUID.lower()
     for bad in ("has space", "x" * 57, "UPPER_and_underscore", "-lead", "trail-", ""):
         with pytest.raises(ValueError):
             triage_workflow_name(bad)
@@ -49,7 +49,7 @@ def test_built_workflow_carries_the_payload() -> None:
     payload = issue(UUID).to_webhook("INC0010001")
     wf = build_triage_workflow(payload, "aiops", trigger="poller")
     assert wf["metadata"]["name"] == triage_workflow_name(UUID)
-    assert wf["spec"]["workflowTemplateRef"] == {"name": "triage"}
+    assert wf["spec"]["workflowTemplateRef"] == {"name": "aiops-incident-pipeline"}
     [param] = wf["spec"]["arguments"]["parameters"]
     assert param["name"] == PAYLOAD_PARAM
     assert IssueWebhookPayload.parse_param(param["value"]) == payload
@@ -57,7 +57,7 @@ def test_built_workflow_carries_the_payload() -> None:
 
 def test_sensor_names_workflows_exactly_like_the_poller() -> None:
     """Exactly-once across triggers depends on both producing the same name."""
-    docs = list(yaml.safe_load_all((ROOT / "infra/argo/events/sensor-triage.yaml").read_text()))
+    docs = list(yaml.safe_load_all((ROOT / "argo/sensor.yaml").read_text()))
     sensor = next(d for d in docs if d and d.get("kind") == "Sensor")
     [trigger] = sensor["spec"]["triggers"]
     k8s = trigger["template"]["k8s"]
@@ -67,7 +67,10 @@ def test_sensor_names_workflows_exactly_like_the_poller() -> None:
     filters = {f["path"]: f["value"] for f in sensor["spec"]["dependencies"][0]["filters"]["data"]}
     assert filters["body.issueId"] == [ISSUE_ID_PATTERN]
     assert filters["body.state"] == ["^ACTIVATED$"]  # anchored: Argo Events regex is unanchored
-    assert k8s["source"]["resource"]["spec"]["workflowTemplateRef"]["name"] == "triage"
+    assert (
+        k8s["source"]["resource"]["spec"]["workflowTemplateRef"]["name"]
+        == "aiops-incident-pipeline"
+    )
     assert k8s["source"]["resource"]["spec"]["arguments"]["parameters"][0]["name"] == PAYLOAD_PARAM
 
 
@@ -85,10 +88,13 @@ def test_poller_submits_each_activated_issue_once(tmp_path) -> None:
         tmp_path, [issue("issue-a"), issue("issue-b"), issue("issue-c", state="CLOSED")], sn
     )
     first = poller.tick()
-    assert first.activated == 2 and sorted(first.submitted) == ["triage-issue-a", "triage-issue-b"]
-    wf = argo.workflows[("aiops", "triage-issue-a")]
+    assert first.activated == 2 and sorted(first.submitted) == [
+        "aiops-pipeline-issue-a",
+        "aiops-pipeline-issue-b",
+    ]
+    wf = argo.workflows[("aiops", "aiops-pipeline-issue-a")]
     payload = json.loads(wf["spec"]["arguments"]["parameters"][0]["value"])
-    assert payload["incNumber"] == "INC0010001"  # found by correlation id
+    assert payload["incidentId"] == "INC0010001"  # found by correlation id
     assert wf["metadata"]["labels"]["incident-copilot/trigger"] == "poller"
 
     second = poller.tick()
@@ -98,10 +104,10 @@ def test_poller_submits_each_activated_issue_once(tmp_path) -> None:
 
 def test_poller_defers_to_a_sensor_that_got_there_first(tmp_path) -> None:
     poller, _, argo, ledger = make_poller(tmp_path, [issue("issue-a")])
-    argo.workflows[("aiops", "triage-issue-a")] = {"created_by": "sensor"}
+    argo.workflows[("aiops", "aiops-pipeline-issue-a")] = {"created_by": "sensor"}
     report = poller.tick()
-    assert report.submitted == [] and report.already_running == ["triage-issue-a"]
-    assert argo.workflows[("aiops", "triage-issue-a")] == {"created_by": "sensor"}
+    assert report.submitted == [] and report.already_running == ["aiops-pipeline-issue-a"]
+    assert argo.workflows[("aiops", "aiops-pipeline-issue-a")] == {"created_by": "sensor"}
     assert ledger.seen("issue-a")
 
 
@@ -109,7 +115,7 @@ def test_failed_submit_is_retried_next_tick(tmp_path) -> None:
     poller, _, argo, ledger = make_poller(tmp_path, [issue("issue-a")])
     argo.fail_next = 1
     assert poller.tick().failed == ["issue-a"] and not ledger.seen("issue-a")
-    assert poller.tick().submitted == ["triage-issue-a"]
+    assert poller.tick().submitted == ["aiops-pipeline-issue-a"]
 
 
 def test_ledger_survives_restart(tmp_path) -> None:
