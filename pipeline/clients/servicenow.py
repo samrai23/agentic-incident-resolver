@@ -1,9 +1,10 @@
 """ServiceNow Table API client. The mock and a real developer instance (PDI) share it.
 
-Only the `incident` table is used:
+Tables used:
     GET   /api/now/table/incident?sysparm_query=…
     POST  /api/now/table/incident
     PATCH /api/now/table/incident/{sys_id}
+    GET   /api/now/table/sys_journal_field?…   (work notes of resolved incidents, phase 4)
 
 Idempotency: `ensure_incident` looks the incident up by `correlation_id` (the New Relic
 issue id) before creating one, so a retried integration call never opens a second INC.
@@ -23,12 +24,13 @@ from typing import Protocol
 import httpx
 
 from pipeline.clients._http import RetryPolicy, UpstreamError, send_with_retries
-from pipeline.models import SNIncident, SNIncidentCreate
+from pipeline.models import SNIncident, SNIncidentCreate, SNJournalEntry
 from pipeline.settings import Settings
 
 log = logging.getLogger(__name__)
 
 TABLE = "/api/now/table/incident"
+JOURNAL_TABLE = "/api/now/table/sys_journal_field"
 FIELDS = (
     "sys_id,number,short_description,description,state,severity,correlation_id,close_code,"
     "close_notes,work_notes,u_root_cause_category,u_steps_to_resolve,u_ai_suggested_rca,"
@@ -136,6 +138,60 @@ class HttpServiceNowClient:
             f"correlation_id={_safe_value(correlation_id)}^ORDERBYsys_created_on", limit=1
         )
         return rows[0] if rows else None
+
+    def list_resolved(
+        self, days: int, page_size: int = 200, max_rows: int = 10_000
+    ) -> list[SNIncident]:
+        """Resolved/closed incidents updated in the last `days` days (oldest first)."""
+        if not 1 <= days <= 3660:
+            raise ValueError(f"days out of range: {days}")
+        query = (
+            f"stateIN6,7^sys_updated_on>=javascript:gs.daysAgoStart({days})"
+            "^ORDERBYsys_created_on^ORDERBYnumber"
+        )
+        out: list[SNIncident] = []
+        while len(out) < max_rows:
+            body = self._call(
+                "GET",
+                TABLE,
+                params={
+                    "sysparm_query": query,
+                    "sysparm_limit": str(page_size),
+                    "sysparm_offset": str(len(out)),
+                    "sysparm_fields": FIELDS,
+                    "sysparm_display_value": "false",
+                    "sysparm_exclude_reference_link": "true",
+                },
+            )
+            page = [SNIncident.model_validate(r) for r in body["result"]]
+            out.extend(page)
+            if len(page) < page_size:
+                break
+        return out
+
+    def get_journal(self, sys_id: str) -> list[SNJournalEntry] | None:
+        """Work notes and comments of one incident, oldest first.
+
+        None when the journal table isn't readable (403/404: a least-privilege user
+        without `sys_journal_field` read, or the mock); callers fall back to the
+        incident's `work_notes` field.
+        """
+        try:
+            body = self._call(
+                "GET",
+                JOURNAL_TABLE,
+                params={
+                    "sysparm_query": f"element_id={_safe_value(sys_id)}"
+                    "^elementINwork_notes,comments^ORDERBYsys_created_on",
+                    "sysparm_fields": "element,value,sys_created_on,sys_created_by",
+                    "sysparm_limit": "500",
+                },
+            )
+        except UpstreamError as exc:
+            if exc.status in (403, 404):
+                return None
+            raise
+        return [SNJournalEntry.model_validate(r) for r in body["result"]]
 
     # ------------------------------------------------------------------ writes
     def create_incident(self, data: SNIncidentCreate) -> SNIncident:

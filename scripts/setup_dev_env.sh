@@ -230,28 +230,39 @@ section_events() {
 
 # ---------------------------------------------------------------- phase 3: MCP servers
 section_mcp() {
-  log "MCP servers (argo-workflows, archived logs, data quality, kubernetes) + MCP Inspector"
+  log "MCP servers (argo-workflows, archived logs, data quality, incident history, kubernetes) + MCP Inspector"
   kapply "$ROOT/k8s/mcp-servers.yaml" >/dev/null
   if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
-    k -n aiops rollout restart deployment/argo-workflows-mcp deployment/log-mcp deployment/data-quality-mcp >/dev/null
+    k -n aiops rollout restart deployment/argo-workflows-mcp deployment/log-mcp \
+      deployment/data-quality-mcp deployment/historical-inc-mcp >/dev/null
   fi
+  # The Inspector reads its server list at start.
+  k -n aiops rollout restart deployment/mcp-inspector >/dev/null
   local d
-  for d in argo-workflows-mcp log-mcp data-quality-mcp kubernetes-mcp-server mcp-inspector; do
+  for d in argo-workflows-mcp log-mcp data-quality-mcp historical-inc-mcp kubernetes-mcp-server mcp-inspector; do
     k -n aiops rollout status "deployment/$d" --timeout=300s
   done
+}
+
+# ---------------------------------------------------------------- phase 4: knowledge base
+section_kb() {
+  log "Knowledge refresh CronWorkflow (kb-refresh, Mondays 06:00 UTC)"
+  kapply "$ROOT/argo/kb-refresh.yaml" >/dev/null
 }
 
 summary() {
   cat <<TXT
 
-$(log "platform is up (phases 1-3)")
+$(log "platform is up (phases 1-4)")
   Argo UI/API        : https://localhost:2746   (self-signed TLS; Event Flow page shows the trigger)
   Mock observability : http://localhost:9000    (issues, webhook deliveries, events)
   Mock ITSM          : http://localhost:9100    (user/password: SERVICENOW_USER / _PASSWORD in .env)
   Webhook (EventSrc) : http://localhost:12000/nr-alert
   MCP Inspector      : make mcp-ui              (port-forward; opens with its token)
   S3 (SeaweedFS)     : http://localhost:8333    (local-only identity copilot / copilot-secret)
-  Next               : make seed && make itsm-seed, then  make inject SCENARIO=<name> RUN=1
+  Knowledge refresh  : https://localhost:2746/cron-workflows/aiops/kb-refresh
+  Next               : make seed && make itsm-seed && make history-logs && make kb-refresh,
+                       then  make inject SCENARIO=<name> RUN=1
 TXT
 }
 
@@ -266,5 +277,6 @@ section_aiops
 section_mocks
 section_events
 section_mcp
+section_kb
 section_pipelines
 summary

@@ -27,7 +27,7 @@ are **synthetic**.
 | 1. Platform | kind, Argo Workflows, SeaweedFS, sample pipelines, marts, scenario injection, synthetic history, ServiceNow PDF | **done**: 76 unit tests green; `make verify-phase1` 8/8 on kind (2026-11-17) |
 | 2. Trigger + ITSM | New Relic (mock/real), ServiceNow (mock/PDI), Argo Events, poller | **done**: 156 unit tests green; `make verify-phase2` 3/3 on kind (2026-12-12): failure → issue + INC → exactly one triage; duplicate/forged webhooks start nothing; poller covers a lost webhook |
 | 3. Evidence + MCP | fetch-context step (Argo API + S3 archive fallback, log extraction, DuckDB data quality), argo / logs / data-quality MCP servers + off-the-shelf Kubernetes MCP, MCP Inspector, notebooks, GKE script | **done**: 261 unit tests green; `make verify-phase3` 13/13 on kind (2026-12-13): all 7 scenarios give the right step, failure kind, attempt and data-quality finding; same evidence rebuilt from the S3 archive after the run is deleted; all 4 MCP servers answer through MCP Inspector, Secrets denied. Phase 1 (8/8) and 2 (3/3) re-verified |
-| 4. Knowledge base | PDF export → parse → enrich → hybrid index, history MCP | not started |
+| 4. Knowledge base | weekly ServiceNow PDF → parse → enrich (archived logs, same collector) → hybrid index (bge-small/FAISS + BM25, RRF), kb-refresh CronWorkflow, incident-history MCP, batch notebooks | **done**: 317 unit tests green; `make verify-phase4` 4/4 on kind (2026-12-13): index built from the 17-page PDF (120 records, 108 continuation rows merged, 15 junk dropped, 37 enriched from logs); rerun incremental with no rebuild; the history MCP's top hit is the right scenario for all 7 captured failures. Phases 1 (8/8), 2 (3/3) and 3 (13/13) re-verified |
 | 5. Investigation | LLM gateway, router, one-shot, HolmesGPT + ReAct fallback | not started |
 | 6. Publish + feedback | archive, notify, ServiceNow writeback, tickets, draft PRs, API | not started |
 | 7. Eval + docs | golden set, metrics, router calibration, demo | not started |
@@ -78,9 +78,9 @@ flowchart LR
   CR --> S3
 ```
 
-Built so far: phases 1–3 (pipelines, trigger, evidence and the MCP layer: argo, logs, data quality, plus the off-the-shelf Kubernetes MCP server). Retrieval, LLM paths and fan-out are phases 4–6; see the status table above. Deploying to GKE instead of kind: [docs/gke-deployment.md](docs/gke-deployment.md).
+Built so far: phases 1–4 (pipelines, trigger, evidence, the MCP layer: argo, logs, data quality, incident history, plus the off-the-shelf Kubernetes MCP server; and the weekly knowledge base). LLM paths and fan-out are phases 5–6; see the status table above. Deploying to GKE instead of kind: [docs/gke-deployment.md](docs/gke-deployment.md).
 
-## Quickstart (phases 1–3)
+## Quickstart (phases 1–4)
 
 Prerequisites: Docker Desktop **running** with at least 6–8 GB of memory, `kind`, `kubectl`,
 `make`, Python ≥ 3.10, and Git Bash on Windows (see [docs/setup-windows.md](docs/setup-windows.md)).
@@ -116,6 +116,15 @@ make mcp-ui                               # MCP Inspector on http://localhost:62
 python -m pipeline.aiops_pipeline --payload tests/fixtures/sample_inc_payload.json --until fetch-context
 # notebooks/*.ipynb in VS Code (kernel: .venv): argo_failure_inspector, log_explorer, run_local (OFFLINE=True needs no cluster)
 make verify-phase3                        # every scenario -> right evidence; MCP servers live (~20 min)
+
+# phase 4: knowledge base (resolved incidents -> weekly PDF -> enriched -> hybrid index)
+make itsm-seed history-logs               # history into the ITSM mock; its archived logs into S3
+make kb-refresh                           # runs the kb-refresh CronWorkflow now (export -> parse ->
+                                          # enrich -> build): Argo UI -> Cron Workflows -> kb-refresh
+make mcp-ui                               # incident-history -> search_similar_incidents
+make kb-local                             # the same refresh offline: data/generated -> data/kb
+# batch/*.ipynb: inc_pdf_parser, inc_enrichment, rag_index_builder (OFFLINE=True needs no cluster)
+make verify-phase4                        # index from the PDF; incremental rerun; hits for every scenario
 ```
 
 `make cluster-up` generates local mock credentials (webhook secret, mock keys, ITSM
@@ -131,7 +140,8 @@ Endpoints:
 | Mock observability (New Relic-compatible API) | http://localhost:9000: issues, ITSM links, webhook delivery status, recent events |
 | Mock ITSM (ServiceNow-compatible Table API) | http://localhost:9100: incidents, work notes, resolve form (`SERVICENOW_USER` / `SERVICENOW_PASSWORD` from `.env`) |
 | Argo Events webhook | http://localhost:12000/nr-alert (triggers nothing without the `X-Webhook-Secret` header) |
-| MCP Inspector | `make mcp-ui` → http://localhost:6274 (port-forward to 127.0.0.1 only): argo-workflows, archived-logs, data-quality and kubernetes MCP servers, preloaded |
+| MCP Inspector | `make mcp-ui` → http://localhost:6274 (port-forward to 127.0.0.1 only): argo-workflows, archived-logs, data-quality, incident-history and kubernetes MCP servers, preloaded |
+| Knowledge refresh | https://localhost:2746/cron-workflows/aiops/kb-refresh (weekly CronWorkflow; reports and index in `s3://knowledge-base/kb/`) |
 
 ## Failure scenarios
 
@@ -180,9 +190,10 @@ The v3 layout ([BUILD_SPEC.md §2a](BUILD_SPEC.md)):
 
 ```
 pipeline/            Python package: aiops_pipeline.py, steps/step0_…–step5_…, models/dataclasses.py,
-                     clients/ (Argo, S3 logs, data quality, ServiceNow, New Relic), evidence/, monitoring/
-mcp_servers/         read-only MCP servers: argo_workflows_mcp, log_mcp, data_quality_mcp (MCPServer, mcp 2.x)
-argo/                aiops WorkflowTemplate, EventBus, EventSource, Sensor; pipelines/ (sample pipelines)
+                     clients/ (Argo, S3 logs/objects, data quality, ServiceNow, New Relic), evidence/,
+                     knowledge/ (export, PDF report + parser, enrichment, index, retriever, refresh), monitoring/
+mcp_servers/         read-only MCP servers: argo_workflows_mcp, log_mcp, data_quality_mcp, historical_inc_mcp (mcp 2.x)
+argo/                aiops WorkflowTemplate, kb-refresh CronWorkflow, EventBus, EventSource, Sensor; pipelines/
 k8s/                 kind cluster, namespaces, RBAC, storage, secrets template, deployments
 docker/              Dockerfile.pipeline (aiops-pipeline), Dockerfile.mocks, Dockerfile.sample-pipelines
 notebooks/  batch/   v3 notebooks, generated by scripts/build_notebooks.py and executed in tests

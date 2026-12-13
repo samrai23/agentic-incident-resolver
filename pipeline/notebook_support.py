@@ -87,3 +87,76 @@ def incident_for(workflow: str, namespace: str, opened_at: datetime) -> Incident
         pipeline=spec.name if spec else None,
         opened_at=opened_at,
     )
+
+
+# --------------------------------------------------------------------------- phase 4 (batch/)
+GENERATED = ROOT / "data" / "generated"
+
+
+def history_sources(n: int = 60) -> tuple[Path, Path]:
+    """(export CSV, archived-logs dir) of the synthetic history.
+
+    Uses `data/generated` (`make data`) when present; otherwise generates a small,
+    deterministic history into a temporary directory (fresh clones, CI).
+    """
+    csv_path, logs = GENERATED / "servicenow_export.csv", GENERATED / "history_logs"
+    if csv_path.is_file() and logs.is_dir():
+        return csv_path, logs
+    import sys
+    import tempfile
+    from datetime import date
+
+    for extra in (ROOT / "scripts", ROOT / "sample-pipelines"):
+        if str(extra) not in sys.path:
+            sys.path.insert(0, str(extra))
+    from _lib.history import HistoryGenerator, write_outputs
+
+    out = Path(tempfile.mkdtemp(prefix="kb-history-"))
+    write_outputs(HistoryGenerator(42, date(2026, 11, 16)).generate(n), out, 42)
+    return out / "servicenow_export.csv", out / "history_logs"
+
+
+def notebook_embedder():
+    """bge-small when the model is already cached locally; else the hashing test double.
+
+    Notebooks never download a model as a side effect (CI and offline laptops).
+    """
+    import os
+
+    from pipeline.knowledge.embedder import FastEmbedder, HashingEmbedder
+    from pipeline.settings import get_settings
+
+    s = get_settings()
+    previous = os.environ.get("HF_HUB_OFFLINE")
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    try:
+        return FastEmbedder.from_settings(s)
+    except Exception:
+        return HashingEmbedder()
+    finally:
+        if previous is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = previous
+
+
+def kb_refresher(offline: bool, kb_dir: Path | None = None):
+    """A `KnowledgeRefresher`: offline over the synthetic history into a temp KB, or the
+    cluster's (ServiceNow + S3) when `offline=False`."""
+    import tempfile
+
+    from pipeline.knowledge.refresh import build_refresher
+    from pipeline.settings import get_settings
+
+    s = get_settings()
+    if not offline:
+        return build_refresher(s, embedder=notebook_embedder())
+    csv_path, logs = history_sources()
+    return build_refresher(
+        s,
+        offline=True,
+        csv_path=csv_path,
+        logs_dir=logs,
+        kb_dir=kb_dir or Path(tempfile.mkdtemp(prefix="kb-")),
+        embedder=notebook_embedder(),
+    )

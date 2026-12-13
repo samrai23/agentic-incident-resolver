@@ -23,7 +23,8 @@ SCENARIO  ?=
 .PHONY: help venv install lint format test test-cluster data cluster-up cluster-down images \
         sync-code seed scenarios inject run reset verify-phase1 clean \
         itsm-seed poller-on poller-off poller-once webhook-on webhook-off urls tunnel \
-        setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver
+        setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver \
+        history-logs kb-refresh kb-local verify-phase4
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -120,6 +121,7 @@ urls: ## Print the demo UIs
 	@echo "Webhook EventSource             : http://localhost:12000/nr-alert"
 	@echo "S3 (SeaweedFS)                  : http://localhost:8333"
 	@echo "MCP Inspector (MCP tools)       : make mcp-ui  -> http://localhost:6274"
+	@echo "Knowledge refresh (Argo)        : https://localhost:2746/cron-workflows/aiops/kb-refresh"
 
 mcp-ui: ## MCP Inspector on localhost:6274 (port-forward, preloaded with the MCP servers)
 	bash scripts/mcp_ui.sh
@@ -138,6 +140,19 @@ verify-phase3: $(VENV_PY) ## Phase 3 acceptance: every scenario -> correct evide
 
 fix-apiserver: ## Windows: restore kubectl access if a reboot took kind's API port
 	bash scripts/fix_apiserver_port.sh
+
+# ---------------------------------------------------------------- phase 4: knowledge base
+history-logs: $(VENV_PY) ## Upload the history's archived step logs to S3 (idempotent)
+	$(PY) scripts/upload_history_logs.py
+
+kb-refresh: $(VENV_PY) ## Run the kb-refresh CronWorkflow now and wait for its report
+	$(PY) scripts/kb_refresh.py
+
+kb-local: $(VENV_PY) ## Offline knowledge refresh: data/generated -> data/kb (no cluster)
+	$(PY) -m pipeline.knowledge.refresh --offline --report data/kb/last_refresh.json
+
+verify-phase4: $(VENV_PY) ## Phase 4 acceptance: index from the PDF; incremental rerun; history hits
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase4_knowledge.py -v
 
 clean: ## Remove generated data and caches (keeps .venv and the cluster)
 	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache

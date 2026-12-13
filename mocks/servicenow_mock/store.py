@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from mocks.servicenow_mock.query import compile_query
+from pipeline.knowledge.columns import CATEGORY_LABELS
 
 TS_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -29,15 +30,6 @@ STATES = {
 }
 INACTIVE_STATES = {"6", "7", "8"}
 SEVERITY_LABELS = {"1": "1 - Critical", "2": "2 - High", "3": "3 - Moderate", "4": "4 - Low"}
-CATEGORY_LABELS = {
-    "data_issue": "Data Issue",
-    "schema_change": "Schema Change",
-    "resource_limits": "Resource Limits",
-    "code_defect": "Code Defect",
-    "dependency_outage": "Dependency Outage",
-    "access_permissions": "Access Permissions",
-    "platform_infra": "Platform/Infra",
-}
 
 COLUMNS = [
     "sys_id",

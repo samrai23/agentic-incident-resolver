@@ -53,6 +53,8 @@ def parse_env_file(path: Path) -> dict[str, str]:
         value = value.strip()
         if value[:1] in {'"', "'"} and value.count(value[0]) >= 2:
             value = value[1 : value.index(value[0], 1)]
+        elif value.startswith("#"):
+            value = ""  # `KEY=   # comment`: an empty value with a comment
         else:
             hash_at = value.find(" #")
             if hash_at != -1:
@@ -131,6 +133,11 @@ class Settings(BaseModel):
 
     # Knowledge base (phase 4)
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_cache_dir: str = "data/cache/models"  # images: /opt/models (baked in)
+    kb_prefix: str = "kb/"
+    kb_export_weeks: int = Field(default=2, ge=1, le=520)  # weekly run; 1 week of overlap
+    kb_backfill_weeks: int = Field(default=156, ge=1, le=520)  # first build: whole history
+    kb_reload_interval_s: float = Field(default=30.0, ge=0)  # manifest check interval
     router_threshold: float = 0.75
 
     # GitHub (phase 5)

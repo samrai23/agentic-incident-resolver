@@ -25,6 +25,8 @@ def parse_env_file(path: Path) -> dict[str, str]:
         value = value.strip()
         if value[:1] in {'"', "'"} and value.count(value[0]) >= 2:
             value = value[1 : value.index(value[0], 1)]
+        elif value.startswith("#"):
+            value = ""  # `KEY=   # comment`: an empty value with a comment
         else:
             hash_at = value.find(" #")
             if hash_at != -1:

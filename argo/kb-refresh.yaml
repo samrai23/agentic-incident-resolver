@@ -1,0 +1,95 @@
+# kb-refresh (namespace aiops): the weekly knowledge refresh of the v3 design (BUILD_SPEC 4.3).
+#
+#   export  ServiceNow resolved incidents -> weekly PDF report      kb/reports/*.pdf
+#   parse   PDF tables -> incidents (continuation rows merged)      kb/data/incidents_raw.parquet
+#   enrich  + archived logs / investigations -> error signatures    kb/data/incidents.parquet
+#   build   dense (bge-small, FAISS) + BM25 index, manifest last    kb/index/*
+#
+# Mondays 06:00 UTC. `make kb-refresh` runs it now (Argo `submit --from cronwf/kb-refresh`).
+# Stages hand over through s3://knowledge-base/kb/ and the run report kb/runs/<workflow>.json,
+# so a failed stage can be retried alone. The first run backfills the whole history; later
+# runs export 2 weeks and only enrich what is new or still lacks logs. The incident-history
+# MCP server notices the new manifest.json and reloads; an unchanged index is not rewritten.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: kb-refresh
+  namespace: aiops
+  labels:
+    incident-copilot/component: kb-refresh
+spec:
+  schedules: ["0 6 * * 1"]
+  timezone: Etc/UTC
+  concurrencyPolicy: Forbid # never two refreshes writing kb/ at once
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  workflowMetadata:
+    labels:
+      incident-copilot/component: kb-refresh
+  workflowSpec:
+    entrypoint: refresh
+    serviceAccountName: copilot
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      runAsGroup: 10001
+      fsGroup: 10001
+      seccompProfile: { type: RuntimeDefault }
+    archiveLogs: true
+    activeDeadlineSeconds: 3600
+    ttlStrategy:
+      secondsAfterCompletion: 1209600 # 14 days in the API; reports stay in S3
+    podGC:
+      strategy: OnPodSuccess
+    templates:
+      - name: refresh
+        steps:
+          - - { name: export, template: stage, arguments: { parameters: [{ name: stage, value: export }] } }
+          - - { name: parse, template: stage, arguments: { parameters: [{ name: stage, value: parse }] } }
+          - - { name: enrich, template: stage, arguments: { parameters: [{ name: stage, value: enrich }] } }
+          - - { name: build, template: build }
+
+      - name: stage
+        inputs:
+          parameters:
+            - name: stage
+        retryStrategy: &retry
+          limit: "2"
+          retryPolicy: Always
+          backoff: { duration: "15s", factor: "2", maxDuration: "5m" }
+        container:
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - pipeline.knowledge.refresh
+            - --stage={{inputs.parameters.stage}}
+            - --run-id={{workflow.name}}
+          env: &env
+            - { name: RUN_ID, value: "{{workflow.name}}" }
+            - { name: LOG_LEVEL, value: INFO }
+          envFrom: &envfrom
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          resources: # pdfplumber + reportlab on a few hundred incidents
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 1Gi }
+
+      - name: build
+        retryStrategy: *retry
+        container:
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - pipeline.knowledge.refresh
+            - --stage=build
+            - --run-id={{workflow.name}}
+          env: *env
+          envFrom: *envfrom
+          resources: # ONNX Runtime embeds every document (bge-small, CPU)
+            requests: { cpu: 250m, memory: 384Mi }
+            limits: { memory: 1536Mi }

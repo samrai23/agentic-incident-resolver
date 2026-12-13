@@ -26,6 +26,11 @@ dependencies = [
   "prometheus-client>=0.21,<1",
   "python-multipart>=0.0.9",
   "mcp>=2.3,<3",  # MCPServer API (FastMCP was renamed in 2.x)
+  # Knowledge base (phase 4). faiss-cpu 1.16.1 is too new (<2 weeks) for the pin rule.
+  "fastembed>=0.9.1,<0.10",  # ONNX embeddings, no PyTorch
+  "faiss-cpu==1.16.0",
+  "rank-bm25==0.2.2",
+  "pdfplumber>=0.11,<0.12",
 ]
 
 [project.optional-dependencies]
@@ -34,7 +39,6 @@ dev = [
   "ruff>=0.6",
   "respx>=0.21",
   "moto[s3,server]>=5.0",
-  "pdfplumber>=0.11",
   "nbformat>=5.10",  # notebooks are executed in tests
   "nbclient>=0.10",
   "ipykernel>=6.29",
@@ -69,7 +73,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 known-first-party = [
   "pipeline", "mcp_servers", "mocks", "_lib", "common", "sales_forecast", "promo_uplift",
   "conftest", "inject_fault", "reset", "seed_marts", "generate_history", "render_servicenow_pdf",
-  "render_k8s", "seed_servicenow", "setup_newrelic",
+  "render_k8s", "seed_servicenow", "setup_newrelic", "upload_history_logs",
 ]
 
 [tool.ruff.lint.flake8-bugbear]

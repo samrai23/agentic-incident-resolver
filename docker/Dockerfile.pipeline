@@ -1,5 +1,6 @@
 # aiops-pipeline image (v3 docker/Dockerfile.pipeline): the online pipeline steps, the
-# poller and (phase 3+) the custom MCP servers. HolmesGPT joins in phase 5.
+# poller, (phase 3+) the custom MCP servers and (phase 4) the kb-refresh stages.
+# HolmesGPT joins in phase 5.
 # Layout: /app/pipeline (package), /app/mcp_servers, /app/config (config.yaml, logging.yaml).
 FROM python:3.11-slim
 
@@ -21,6 +22,15 @@ RUN mkdir -p /tmp/build/pipeline && echo '__version__ = "0"' > /tmp/build/pipeli
 RUN mkdir -p /opt/duckdb_extensions \
  && python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb_extensions'\"); c.execute('INSTALL httpfs'); c.execute('LOAD httpfs'); print('httpfs ok', duckdb.__version__)" \
  && chmod -R a+rX /opt/duckdb_extensions
+
+# Embedding model (phase 4) baked into the image: BAAI/bge-small-en-v1.5 through fastembed
+# (Qdrant's quantised ONNX export, ~65 MB). HF_HUB_OFFLINE=1 makes fastembed load only from
+# this cache, so pods never reach the internet and every pod embeds with the same bytes.
+ARG EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
+ENV EMBEDDING_CACHE_DIR=/opt/models
+RUN python -c "import os; from fastembed import TextEmbedding; m = TextEmbedding(os.environ['EMBEDDING_MODEL'], cache_dir='/opt/models'); v = next(iter(m.embed(['warm up']))); print('embedding model ok', len(v))" \
+ && chmod -R a+rX /opt/models
+ENV HF_HUB_OFFLINE=1
 
 WORKDIR /app
 COPY config/ /app/config/
