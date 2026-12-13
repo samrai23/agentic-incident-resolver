@@ -211,3 +211,91 @@ tools? How do you investigate a failure after the orchestrator forgot it? How do
 an LLM's tools safe (read-only annotations, validation, RBAC, DNS-rebinding protection,
 no K8s token in custom pods)? Why capture fixtures from a real cluster? What makes a good
 error signature (normalisation so recurrences match)?
+
+---
+
+## Phase 4: knowledge base and the incident-history MCP
+
+**Built.**
+
+```
+ServiceNow (mock /export/weekly | PDI Table API + sys_journal_field), resolved incidents only
+  └─ export ─▶ kb/reports/servicenow_weekly_report_<date>.pdf        (reportlab, A3, wrapped rows)
+      └─ parse ─▶ kb/data/incidents_raw.parquet                    (pdfplumber, continuation rows merged, junk dropped)
+          └─ enrich ─▶ kb/data/incidents.parquet                   (phase 3 collector over the S3 log archive;
+          │                                                           investigations reused; ok rows never redone)
+              └─ build ─▶ kb/index/{faiss.index, bm25.json, meta.json, manifest.json (last)}
+                                │   bge-small (fastembed/ONNX) → FAISS IndexFlatIP · BM25 · RRF k=60
+                                ▼
+historical-inc-mcp (reloads on manifest change) ─▶ MCP Inspector · later: investigate/router
+```
+
+- `pipeline/knowledge/`: `columns` (one export layout for generator, mock, renderer and
+  parser), `export`, `report_pdf` (moved from scripts), `pdf_parser`, `normalise`,
+  `enrichment`, `embedder` (protocol + hashing fake), `index_builder`, `retriever`
+  (+ `ReloadingRetriever`), `refresh` (four re-runnable stages + CLI).
+- `kb-refresh` CronWorkflow (Mondays 06:00 UTC, `concurrencyPolicy: Forbid`), one Argo
+  step per stage; `make kb-refresh` submits it now through the Argo API
+  (`submit --from cronwf`), `make kb-local` runs it offline.
+- `historical_inc_mcp` (`search_similar_incidents`, `get_incident`, `kb_status`), deployed
+  with the model baked into the image, added to MCP Inspector.
+- `scripts/upload_history_logs.py`; three `batch/` notebooks generated and executed in tests.
+
+**Acceptance.** 317 unit tests (the parser against the source CSV, the exporters against
+the mock and a faked PDI, enrichment against the ground truth, index round trip, model
+and mixed-build guards, RRF, incremental refresh, reload, the MCP server in memory, all
+nine notebooks executed). `make verify-phase4` 4/4 on kind, 2026-12-13, 1 min 47 s:
+- the backfill refresh parsed the 17-page PDF into 120 records (108 continuation rows
+  merged, 15 junk closures dropped, 0 orphans) and enriched 37 incidents from archived
+  logs (the 68 others predate log retention);
+- a rerun is incremental: 37 `ok` rows reused, 0 new, index not rewritten (same build id);
+- through MCP Inspector, the top hit for every scenario captured from the live cluster
+  is a resolved incident of the same scenario with the same failed step. Dense cosine of
+  the top hit: 0.864 (oom) to 0.978 (upstream_timeout). These are observations of this
+  synthetic history, not published metrics; phase 7 measures retrieval properly.
+- regressions on the same day after this phase's changes: phase 1 8/8 (9 min 58 s),
+  phase 2 3/3 (3 min 1 s), phase 3 13/13 (13 min 22 s).
+
+**Problems worth telling.**
+
+1. **Two signature codes would never match.** A knowledge base is only useful if a
+   historical incident and a live failure describe the same defect with the same text.
+   Instead of writing a second extractor for old logs, enrichment runs the phase 3
+   collector itself, with a null Argo client that forces the S3-archive path. A unit test
+   asserts that a live `zero_baseline` signature is byte-identical to the history's.
+2. **Some failures leave no log.** Image-pull and quota failures never start a pod, so
+   the archive held only the exit handler's FINAL_MESSAGE, and the rebuild found "no
+   failed step". The archive rebuild now keeps a step that FINAL_MESSAGE reports without
+   a log, which is exactly what the Argo API shows. This fixed history enrichment and live
+   triage after the TTL in one change.
+3. **Argo run names without digits.** The phase 3 normaliser recognised run suffixes
+   only when they contained a digit (to spare names like `train-model`). Argo's alphabet
+   allows `pxxgx`, so recurrences on such runs would not have matched. The knowledge
+   normaliser anchors run names on the catalogue's pipeline names.
+4. **Attempt order versus one-second timestamps.** Retries are ordered by S3
+   LastModified, but bulk uploads land within the same second. The generator now records
+   when each log was written (`_index.json`), and the uploader replays that order with
+   retries spaced over a second apart. After that, every primary log key matched the
+   ground truth.
+5. **Don't unpickle a bucket.** The spec's `bm25.pkl` would execute whatever sits in
+   object storage. BM25 is stored as token lists and rebuilt at load. The manifest is
+   written last, every file carries the build id, and a reader that sees a half-written
+   or mixed index keeps serving the old one (ADR-22).
+6. **An unchanged index should not move.** Weekly runs usually add nothing, and a
+   rebuild would change the build id and make every reader reload. A content hash
+   (model + documents) skips the upload.
+7. **A test that assumed the first run.** On a rerun the weekly export covers two weeks;
+   with nothing resolved in that window the PDF is legitimately empty. The acceptance
+   test now verifies the backfill run's report in `kb/runs/` (what built the index) and
+   the rerun's incrementality separately.
+8. **A config bug found by reading test output.** `KEY=   # comment` parsed as the comment
+   text, in both the package and the scripts. It was harmless so far (the value is phase
+   5's optional strong model), but it would have broken phase 5. Fixed in both parsers,
+   and a test asserts they agree.
+
+**Interview angles.** Why hybrid retrieval, and why fuse ranks rather than scores? Why is
+the router's similarity the dense cosine and not the fused score? How do you make
+historical and live evidence comparable (one code path)? How do you hot-swap an index
+safely (manifest last, build ids, keep-old-on-failure, model guard)? Why exact FAISS search
+at this scale? Why only human-resolved incidents enter the KB (feedback without
+self-poisoning)?

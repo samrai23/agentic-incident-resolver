@@ -120,19 +120,9 @@ class S3LogStore:
 
     @classmethod
     def from_settings(cls, s: Settings) -> S3LogStore:
-        import boto3  # heavy import, only when S3 is really used
-        from botocore.config import Config
+        from pipeline.clients.objectstore import make_s3_client
 
-        s.require("S3 log store", "s3")
-        client = boto3.client(
-            "s3",
-            endpoint_url=s.s3_endpoint,
-            aws_access_key_id=s.s3_access_key,
-            aws_secret_access_key=s.s3_secret_key.get_secret_value(),
-            region_name="us-east-1",
-            config=Config(retries={"max_attempts": 4, "mode": "standard"}, connect_timeout=5),
-        )
-        return cls(client, s.artifacts_bucket, s.artifacts_root)
+        return cls(make_s3_client(s), s.artifacts_bucket, s.artifacts_root)
 
     def list_logs(self, prefix: str) -> list[LogObject]:
         out: list[LogObject] = []

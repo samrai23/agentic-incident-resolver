@@ -41,20 +41,8 @@ from mocks.servicenow_mock.store import (
     STATES,
     IncidentStore,
 )
+from pipeline.knowledge.columns import EXPORT_COLUMNS
 
-EXPORT_COLUMNS = [
-    "Number",
-    "Severity",
-    "Active",
-    "Short Description",
-    "Description",
-    "Updated",
-    "Created",
-    "Close code",
-    "Comments and Work notes",
-    "Steps taken to resolve the issue",
-    "Root Cause Category",
-]
 CLOSE_CODES = [
     "Solved (Permanently)",
     "Solved (Work Around)",

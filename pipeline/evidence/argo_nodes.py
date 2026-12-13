@@ -153,7 +153,8 @@ def failed_nodes_from_archive(
     for obj in sorted(objects, key=lambda o: (o.last_modified, o.key)):
         if obj.step not in ignore:
             by_step.setdefault(obj.step, []).append(obj)
-    if not by_step:
+    entries = parse_final_message(final_message) if final_message else []
+    if not objects or (not by_step and not entries):
         return []
 
     def node(obj: LogObject, attempt: int, phase: str, message: str | None) -> FailedNode:
@@ -173,8 +174,26 @@ def failed_nodes_from_archive(
             log_key=obj.key,
         )
 
+    workflow = objects[0].workflow
+
+    def podless(template: str, attempt: int, phase: str, message: str | None) -> FailedNode:
+        reason, code = parse_exit(message)
+        return FailedNode(
+            node_id=f"{workflow}-{template}-{attempt}",
+            step=template,
+            template=template,
+            phase=phase,  # type: ignore[arg-type]
+            exit_code=code,
+            termination_reason=reason,
+            message=message,
+            attempt=attempt,
+            started_at=None,
+            finished_at=None,
+            pod_name=None,
+            log_key=None,
+        )
+
     out: list[FailedNode] = []
-    entries = parse_final_message(final_message) if final_message else []
     if entries:
         for display, template, phase, message in entries:
             pods = by_step.get(template) or []
@@ -183,8 +202,14 @@ def failed_nodes_from_archive(
                 out.append(node(pods[idx], idx + 1, phase, message))
             elif pods and not _ATTEMPT.search(display):
                 out.append(node(pods[-1], len(pods), phase, message))
-        unique = {n.pod_name: n for n in out}  # one node per pod
+            elif not pods and template not in ignore:
+                # The pod never ran (image pull, quota, unschedulable): no log was
+                # archived, but FINAL_MESSAGE still names the step and the reason.
+                out.append(podless(template, attempt_of(display), phase, message))
+        unique = {n.pod_name or n.node_id: n for n in out}  # one node per pod
         return sorted(unique.values(), key=lambda n: (n.finished_at or _EPOCH, n.attempt))
+    if not by_step:
+        return []
     last_step = max(by_step, key=lambda s: by_step[s][-1].last_modified)
     pods = by_step[last_step]
     return [node(p, i + 1, "Failed", None) for i, p in enumerate(pods)]

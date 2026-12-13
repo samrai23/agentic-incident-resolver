@@ -19,6 +19,8 @@ __all__ = [
     "CodeChange",
     "DataQualityFinding",
     "DeployChange",
+    "EnrichedIncident",
+    "EnrichmentStatus",
     "FailedNode",
     "FailureKind",
     "FetchContextOutput",
@@ -26,12 +28,15 @@ __all__ = [
     "IncidentContext",
     "InvestigateOutput",
     "IssueWebhookPayload",
+    "KbIncident",
+    "KbManifest",
     "MergeFanoutOutput",
     "NewRelicIssue",
     "ParseIncOutput",
     "RCAResponse",
     "SNIncident",
     "SNIncidentCreate",
+    "SNJournalEntry",
     "StepName",
     "StepOutput",
     "WorkflowFailure",
@@ -133,16 +138,72 @@ class WorkflowFailure(BaseModel):
 
 
 class HistoricalIncident(BaseModel):
+    """One knowledge-base hit (the retriever's answer to "have we seen this before?")."""
+
     inc_id: str
     created_at: datetime
     pipeline: str | None
     failed_step: str | None
     error_signature: str
-    root_cause_category: str
+    root_cause_category: str  # Category slug, e.g. "schema_change"
     rca: str
     steps_to_resolve: str
-    dense_cosine: float
-    fused_score: float
+    dense_cosine: float  # cosine of query vs document (the router's similarity)
+    fused_score: float  # reciprocal-rank fusion of dense + BM25 (the ranking)
+    dense_rank: int | None = None  # 1-based; None when outside the dense candidates
+    sparse_rank: int | None = None  # 1-based; None when BM25 found no overlap
+
+
+# =========================================================================== knowledge base
+EnrichmentStatus = Literal["ok", "no_logs", "no_error_found"]
+
+
+class KbIncident(BaseModel):
+    """One resolved incident as read from the weekly ServiceNow export (PDF)."""
+
+    inc_id: str = Field(pattern=r"^INC\d+$")
+    severity: str
+    created_at: datetime
+    updated_at: datetime
+    short_description: str
+    description: str
+    close_code: str
+    work_notes: str
+    steps_to_resolve: str
+    root_cause_category: Category
+    rca: str  # the "RCA:" work note; the close notes when there is none
+
+
+class EnrichedIncident(KbIncident):
+    """A `KbIncident` plus what its archived logs say (BUILD_SPEC section 11)."""
+
+    namespace: str | None
+    workflow_run: str | None
+    pipeline: str | None
+    final_message: str | None  # Argo FINAL_MESSAGE quoted in the alert description
+    log_key: str | None
+    failed_step: str | None
+    failure_kind: FailureKind | None
+    error_signature: str
+    enrichment_status: EnrichmentStatus
+    enrichment_source: Literal["investigation_archive", "log_archive", "alert_text"]
+    workflow_from: Literal["short_description", "description", "log_scan", "none"]
+    enriched_at: datetime
+
+
+class KbManifest(BaseModel):
+    """`kb/index/manifest.json`: what an index was built from and with."""
+
+    schema_version: int = 1
+    build_id: str  # changes on every build; readers reload when it does
+    embedding_model: str
+    embedding_dim: int
+    rows: int
+    built_at: datetime
+    source_report: str  # s3:// or file path of the PDF the rows came from
+    content_hash: str  # model + documents; unchanged content -> no rebuild, no reload
+    doc_format: str = "pipeline | failed_step | error_signature | root_cause_category | rca"
+    enrichment: dict[str, int] = Field(default_factory=dict)  # status -> count
 
 
 class CodeChange(BaseModel):
@@ -348,6 +409,17 @@ class SNIncident(BaseModel):
     @property
     def resolved(self) -> bool:
         return self.state in {"6", "7"}
+
+
+class SNJournalEntry(BaseModel):
+    """One `sys_journal_field` row (a work note or comment on an incident)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    element: Literal["work_notes", "comments"]
+    value: str
+    sys_created_on: str
+    sys_created_by: str = ""
 
 
 class SNIncidentCreate(BaseModel):

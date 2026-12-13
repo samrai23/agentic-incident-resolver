@@ -3,9 +3,11 @@
 #   argo-workflows-mcp   :8001  custom, read-only Argo Workflows (summaries, failed nodes, pod logs)
 #   log-mcp              :8002  custom, read-only archived step logs in S3 (works after Argo TTL)
 #   data-quality-mcp     :8003  custom, read-only DuckDB checks on the Parquet marts
+#   historical-inc-mcp   :8004  custom, read-only search over resolved incidents (phase 4);
+#                               follows s3://knowledge-base/kb/index/manifest.json
 #   kubernetes-mcp-server:8080  off-the-shelf (containers/kubernetes-mcp-server), read_only, core
 #                               toolset, Secrets denied; RBAC below is the real boundary
-#   mcp-inspector        :6274  web UI, preloaded with the four servers (make mcp-ui)
+#   mcp-inspector        :6274  web UI, preloaded with the five servers (make mcp-ui)
 #
 # All speak Streamable HTTP at /mcp and are ClusterIP only: nothing is exposed outside the
 # cluster; `make mcp-ui` port-forwards the Inspector to 127.0.0.1.
@@ -246,6 +248,71 @@ spec:
   ports:
     - { name: mcp, port: 8003, targetPort: 8003 }
 ---
+# ------------------------------------------------------------- incident history (phase 4)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: historical-inc-mcp
+  namespace: aiops
+  labels: { app: historical-inc-mcp, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: historical-inc-mcp }
+  template:
+    metadata:
+      labels: { app: historical-inc-mcp }
+    spec:
+      serviceAccountName: mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "mcp_servers.historical_inc_mcp", "--port", "8004"]
+          env:
+            - { name: MCP_ALLOWED_HOSTS, value: "historical-inc-mcp.aiops,historical-inc-mcp.aiops.svc,historical-inc-mcp.aiops.svc.cluster.local" }
+          envFrom:
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: mcp, containerPort: 8004 }
+          # Loads the embedding model (ONNX, baked into the image) and the index at start.
+          startupProbe:
+            httpGet: { path: /healthz, port: 8004 }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8004 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8004 }
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 768Mi }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: historical-inc-mcp
+  namespace: aiops
+spec:
+  selector: { app: historical-inc-mcp }
+  ports:
+    - { name: mcp, port: 8004, targetPort: 8004 }
+---
 # ------------------------------------------------------------- off-the-shelf Kubernetes MCP
 apiVersion: v1
 kind: ConfigMap
@@ -337,6 +404,7 @@ data:
         "argo-workflows": { "type": "streamable-http", "url": "http://argo-workflows-mcp:8001/mcp" },
         "archived-logs":  { "type": "streamable-http", "url": "http://log-mcp:8002/mcp" },
         "data-quality":   { "type": "streamable-http", "url": "http://data-quality-mcp:8003/mcp" },
+        "incident-history": { "type": "streamable-http", "url": "http://historical-inc-mcp:8004/mcp" },
         "kubernetes":     { "type": "streamable-http", "url": "http://kubernetes-mcp-server:8080/mcp" }
       }
     }

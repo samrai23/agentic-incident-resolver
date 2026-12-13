@@ -93,6 +93,27 @@ class HttpArgoClient:
         created = response.json().get("metadata", {}).get("name", name)
         return SubmitResult(created, namespace, created=True)
 
+    def submit_from(
+        self, namespace: str, kind: str, name: str, labels: dict[str, str] | None = None
+    ) -> SubmitResult:
+        """Run a CronWorkflow/WorkflowTemplate now (`argo submit --from cronwf/<name>`)."""
+        if kind not in {"cronwf", "workflowtemplate", "clusterworkflowtemplate"}:
+            raise ValueError(f"cannot submit from {kind!r}")
+        body: dict[str, Any] = {"resourceKind": kind, "resourceName": name}
+        if labels:
+            body["submitOptions"] = {"labels": ",".join(f"{k}={v}" for k, v in labels.items())}
+        request = self._http.build_request(
+            "POST", f"/api/v1/workflows/{namespace}/submit", json=body
+        )
+        response = send_with_retries(self._http, request, system="argo", policy=self.policy)
+        if response.status_code >= 400:
+            raise UpstreamError(
+                "argo",
+                f"submit --from {kind}/{name} -> {response.status_code}: {response.text[:300]}",
+                response.status_code,
+            )
+        return SubmitResult(response.json()["metadata"]["name"], namespace, created=True)
+
     def get_workflow(self, namespace: str, name: str) -> dict[str, Any] | None:
         request = self._http.build_request("GET", f"/api/v1/workflows/{namespace}/{name}")
         response = send_with_retries(self._http, request, system="argo", policy=self.policy)

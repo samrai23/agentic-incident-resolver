@@ -223,6 +223,87 @@ design, never a failure.
 points at its cause, or a clean bill of health that points away from data (dependency
 outage, bad deploy).
 
+## ADR-21: Hybrid retrieval with fastembed bge-small, FAISS flat and BM25, fused by RRF
+**Status:** accepted (phase 4)
+
+**Context.** The router (phase 5) needs an absolute "have we seen this failure before?"
+score, and the investigation needs the closest resolved incidents with their RCAs. Error
+signatures mix exact identifiers (`KeyError: 'unit_qty'`, `uplift_calc.py:36`) with
+wording that varies. Everything has to run on a laptop CPU inside small pods, for free.
+
+**Decision.**
+- **Embeddings:** `BAAI/bge-small-en-v1.5` (384 dims) through **fastembed** 0.9 (ONNX
+  Runtime, Qdrant's quantised export, about 65 MB, no PyTorch). It sits behind an
+  `Embedder` protocol, with a deterministic hashing fake for unit tests. The model is
+  baked into the image and loaded with `HF_HUB_OFFLINE=1`, so pods never download.
+- **Dense:** a FAISS `IndexFlatIP` over L2-normalised vectors. Inner product is cosine,
+  and the search is exact. At hundreds to tens of thousands of incidents an approximate
+  index would only lose recall.
+- **Sparse:** BM25Okapi over the same normalised text, so exact identifiers count.
+- **Fusion:** reciprocal-rank fusion (k = 60) for the *ranking*. Ranks are fused, so the
+  two score scales never need calibrating. Each hit keeps its **dense cosine** as the
+  router's similarity: a fused score only says "best of these".
+- **Normalisation** (`knowledge/normalise.py`) runs on documents and queries alike. Run
+  names are anchored on the catalogue's pipelines because Argo suffixes can lack digits
+  (`sales-forecast-pxxgx`).
+
+**Consequences.** On the seven failures captured from the cluster, the top hit is the
+right kind of incident for every one (measured in `make verify-phase4`; the cosines are
+recorded in the journal, not published as metrics). `schema_drift` and `bad_deploy` are
+both a `KeyError` in feature-builder and are still told apart by the column name, which
+is BM25's contribution. `faiss-cpu` is pinned to 1.16.0 because 1.16.1 was under two
+weeks old.
+
+## ADR-22: Knowledge-base artifacts are safe to load and switch atomically enough
+**Status:** accepted (phase 4)
+
+**Context.** The index lives in S3 (`kb/index/`) and long-running readers (the MCP
+server, later the investigate step) reload it while the weekly job may be writing it.
+The spec's `bm25.pkl` would mean unpickling whatever sits in a bucket.
+
+**Decision.**
+- **No pickle from object storage.** BM25 is stored as token lists (`bm25.json`) and
+  rebuilt at load, which takes milliseconds at this size.
+- **Manifest last.** Data files are written first and `manifest.json` last. Every file
+  carries the `build_id`; the retriever refuses mixed builds and mismatched row counts
+  (`IndexCorrupt`) and **keeps serving the previous index** if a reload fails.
+- **Model guard.** An index built with another embedding model raises
+  `IndexModelMismatch` instead of returning meaningless neighbours.
+- **Content hash.** When the documents are unchanged, the build is not uploaded and the
+  `build_id` stays, so readers don't reload for nothing.
+
+**Consequences.** A crash mid-upload or a model change cannot silently corrupt answers.
+Readers poll the manifest's ETag at most every `KB_RELOAD_INTERVAL_S` (30 s).
+
+## ADR-23: History enrichment reuses the live collector
+**Status:** accepted (phase 4)
+
+**Context.** A historical incident is only comparable with a live failure if both get
+their `error_signature` from the same code. Old workflows are long gone from the Argo
+API, and some failures (image pull, quota) never produced a step log.
+
+**Decision.**
+- Enrichment runs the **phase 3 `Collector`** with a null Argo client, which forces the
+  S3-archive path, and with no data-quality probe (today's marts say nothing about a
+  failure months ago). Archived investigations (`s3://investigations/…/evidence.json`)
+  are reused as-is when one matches the INC.
+- The archive rebuild now keeps a failed step that FINAL_MESSAGE reports but that left
+  no log (the pod never ran). This also improves live triage after the Argo TTL.
+- Without a workflow in the alert, the namespace's logs within ±2 days are scanned and
+  the one with the most error lines wins; the exit handler's FINAL_MESSAGE counts its
+  failed nodes.
+- **Incremental:** rows already `ok` are never re-processed, but their text (RCA,
+  category) is refreshed from the newest export. `no_logs` rows are retried, because
+  logs may arrive later.
+- The refresh runs as four Argo steps (export, parse, enrich, build). They hand over
+  through `kb/` and a per-run report (`kb/runs/<workflow>.json`); only `build` loads the
+  embedding model.
+
+**Consequences.** A unit test asserts that a live `zero_baseline` signature is
+byte-identical to the history's. The generator writes `_index.json` (log write times)
+and `upload_history_logs.py` uploads in that order, spacing retries more than a second
+apart, so attempt order survives S3's one-second timestamps.
+
 ## Phase 2 implementation notes
 
 - **Argo Events v1.9.11** (v1.9.12/13 were under two weeks old on 2026-12-12). Installed

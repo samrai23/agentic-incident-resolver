@@ -12,7 +12,9 @@ Design rules (BUILD_SPEC section 8):
 
 from __future__ import annotations
 
+import json
 import random
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -23,20 +25,11 @@ from _lib.paths import SAMPLE_PIPELINES
 
 sys.path.insert(0, str(SAMPLE_PIPELINES))
 from common.runtime import _NOISE
-
-EXPORT_COLUMNS = [
-    "Number",
-    "Severity",
-    "Active",
-    "Short Description",
-    "Description",
-    "Updated",
-    "Created",
-    "Close code",
-    "Comments and Work notes",
-    "Steps taken to resolve the issue",
-    "Root Cause Category",
-]
+from pipeline.knowledge.columns import (
+    CATEGORY_LABELS,
+    EXPORT_COLUMNS,
+    JUNK_CLOSE_CODES,
+)
 
 GROUND_TRUTH_COLUMNS = [
     "number",
@@ -59,15 +52,6 @@ GROUND_TRUTH_COLUMNS = [
     "junk",
 ]
 
-CATEGORY_LABELS = {
-    "data_issue": "Data Issue",
-    "schema_change": "Schema Change",
-    "resource_limits": "Resource Limits",
-    "code_defect": "Code Defect",
-    "dependency_outage": "Dependency Outage",
-    "access_permissions": "Access Permissions",
-    "platform_infra": "Platform/Infra",
-}
 
 # Clients appearing in history (two of them only exist historically).
 HISTORY_CLIENTS = [
@@ -91,7 +75,6 @@ SCENARIO_WEIGHTS = {
 }
 
 ENGINEERS = ["A. Kowalski", "M. Okafor", "J. Lindqvist", "S. Haddad", "R. Tanaka", "L. Moreau"]
-JUNK_CLOSE_CODES = ["Duplicate", "Auto Closure", "Incident Raised in Error"]
 SEVERITIES = ["1 - Critical", "2 - High", "3 - Moderate", "4 - Low"]
 K8S_SUFFIX_ALPHABET = "bcdfghjklmnpqrstvwxz2456789"
 SITE = "/usr/local/lib/python3.11/site-packages"
@@ -931,10 +914,30 @@ def write_outputs(incidents: list[Incident], out_dir: Path, seed: int) -> dict[s
 
         shutil.rmtree(logs_root)
     n_logs = 0
+    index: dict[str, str] = {}
     for inc in incidents:
         for key, text in inc.log_files().items():
             path = logs_root / key
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")
             n_logs += 1
+            index[key] = log_finished_at(text, inc.wf_created).isoformat()
+    if index:
+        # key -> when the pod's log was written (its last line): what S3 LastModified
+        # would say. LocalLogStore and upload_history_logs.py use it for attempt order.
+        (logs_root / LOG_INDEX_FILE).write_text(
+            json.dumps(index, indent=1, sort_keys=True), encoding="utf-8", newline="\n"
+        )
     return {"incidents": len(incidents), "log_files": n_logs}
+
+
+LOG_INDEX_FILE = "_index.json"
+_LINE_TS = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z?")
+
+
+def log_finished_at(text: str, fallback: datetime) -> datetime:
+    for line in reversed(text.splitlines()):
+        m = _LINE_TS.match(line)
+        if m:
+            return datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc)
+    return fallback

@@ -14,6 +14,7 @@ def test_parse_env_file(tmp_path):
         'QUOTED="a # not a comment"\n'
         "export S3_ENDPOINT=http://localhost:8333\n"
         "EMPTY=\n"
+        "EMPTY_COMMENTED=   # optional, e.g. a Flash model\n"
         "not a pair\n",
         encoding="utf-8",
     )
@@ -23,7 +24,11 @@ def test_parse_env_file(tmp_path):
         "QUOTED": "a # not a comment",
         "S3_ENDPOINT": "http://localhost:8333",
         "EMPTY": "",
+        "EMPTY_COMMENTED": "",
     }
+    from pipeline.settings import parse_env_file as settings_parser
+
+    assert settings_parser(f) == env  # the package and the scripts agree
 
 
 def test_env_example_has_every_spec_variable():

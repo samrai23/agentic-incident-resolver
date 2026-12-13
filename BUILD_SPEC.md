@@ -193,7 +193,7 @@ Sensor submits triage(issue_payload)
 mock ServiceNow (or PDI)  ── export resolved incidents (last N weeks) ──► servicenow_weekly_report.pdf
 pdf_parser    → incidents_raw.parquet      (merge continuation rows, drop junk close codes)
 enrichment    → incidents.parquet          (attach archived log + error signature; reuse investigation archive)
-index_builder → kb/index/{faiss.index, bm25.pkl, meta.json, manifest.json}   (uploaded to S3 kb/)
+index_builder → kb/index/{faiss.index, bm25.json, meta.json, manifest.json}  (uploaded to S3 kb/; no pickle, ADR-22)
 ```
 - The incident-history MCP server and the `investigate` step load the index from S3 `kb/` at startup and reload it when `manifest.json` changes.
 - **Feedback loop:** `publish` writes AI findings to ServiceNow as *suggested* RCA. When a human resolves the incident, ServiceNow holds the confirmed RCA, the next weekly export picks it up, and the index grows. Unresolved incidents never enter the index.
@@ -620,7 +620,7 @@ One ASGI app mounts every server at its own path and runs as one Deployment in `
 | `argo` (`/argo/mcp`) | `get_workflow_summary(ns, name)`, `list_failed_nodes(ns, name)`, `get_pod_log(ns, pod, tail=200)`, `list_recent_runs(ns, pipeline, limit=10)` |
 | `logs` (`/logs/mcp`) | `find_workflow_logs(ns, workflow, around_date)`, `read_log(key, tail=300)`, `extract_errors(key)` |
 | `dq` (`/dq/mcp`) | `freshness`, `missing_periods`, `row_count`, `nulls`, `schema_diff`, `describe_table` |
-| `history` (`/history/mcp`, phase 4) | `search_similar(text, k=3)`, `get_incident(inc_id)` |
+| `history` (`historical_inc_mcp`, phase 4) | `search_similar_incidents(error_signature, failed_step, pipeline, k)`, `get_incident(inc_id)`, `kb_status()` (ADR-21/22) |
 | `servicenow` (`/servicenow/mcp`, phase 6) | `get_incident(number)`, `add_work_note(number, text)`, `set_suggested_rca(number, text)` |
 
 - The `collect` step calls `clients/*` directly (deterministic, no LLM). The MCP servers wrap the **same** functions for the agentic path: one implementation, two interfaces.

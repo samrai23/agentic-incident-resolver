@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,17 @@ def pipeline_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mart_dir: Path
         return mart_dir
 
     return use
+
+
+# --------------------------------------------------------------------------- phase 4
+@pytest.fixture(scope="session")
+def kb_history(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The default synthetic history (seed 42, 120 incidents, as of 2026-11-16) with its
+    archived logs, ground truth and the rendered weekly PDF."""
+    from _lib.history import HistoryGenerator, write_outputs
+    from pipeline.knowledge.report_pdf import render
+
+    out = tmp_path_factory.mktemp("kb-history")
+    write_outputs(HistoryGenerator(42, date(2026, 11, 16)).generate(120), out, 42)
+    render(out / "servicenow_export.csv", out / "report.pdf")
+    return out

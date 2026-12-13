@@ -41,7 +41,12 @@ monitoring:
   poll_ledger_path: data/runs/poller-ledger.sqlite
 
 knowledge_base:
-  embedding_model: BAAI/bge-small-en-v1.5
+  embedding_model: BAAI/bge-small-en-v1.5 # fastembed (ONNX); 384-dim, normalised
+  embedding_cache_dir: data/cache/models # the image sets EMBEDDING_CACHE_DIR=/opt/models
+  kb_prefix: kb/ # s3://knowledge-base/kb/{reports,data,index}/
+  kb_export_weeks: 2 # weekly refresh exports 2 weeks (1 week of overlap)
+  kb_backfill_weeks: 156 # first build (no incidents.parquet yet): 3 years
+  kb_reload_interval_s: 30 # history MCP: how often to check manifest.json
 
 logging:
   log_level: INFO

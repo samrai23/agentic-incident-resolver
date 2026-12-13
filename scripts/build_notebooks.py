@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """Generate the v3 notebooks from the cell sources below (notebooks as reviewable code).
 
-    python scripts/build_notebooks.py          # writes notebooks/*.ipynb (outputs cleared)
+    python scripts/build_notebooks.py          # writes notebooks/*.ipynb, batch/*.ipynb
 
 Each notebook is a thin wrapper over the package; tests/unit/test_notebooks.py executes
-them all offline against captured failures. Phase 4 adds batch/*.ipynb here.
+them all offline against captured failures. `batch/` holds the phase 4 knowledge-base
+notebooks (PDF parser, enrichment, index builder).
 """
 
 from __future__ import annotations
@@ -235,6 +236,151 @@ print(ctx.failure.error_signature)""",
 }
 
 
+KB_PARAMS = """# Parameters. OFFLINE=True runs the refresh over the synthetic history into a temporary
+# knowledge base (no cluster); OFFLINE=False reads the cluster's s3://knowledge-base/kb/.
+OFFLINE = True"""
+
+BATCH: dict[str, list[tuple[str, str]]] = {
+    "inc_pdf_parser": [
+        (
+            "md",
+            "# Incident PDF parser\n\nThe weekly ServiceNow report is a PDF table: long "
+            "records span several physical rows (*continuation rows*, empty `Number`) and "
+            "page breaks fall anywhere. `pipeline.knowledge.pdf_parser` merges them back "
+            "into one incident each and drops junk closures (Duplicate, Auto Closure, "
+            "Raised in Error).",
+        ),
+        ("code", KB_PARAMS),
+        ("code", SETUP),
+        (
+            "code",
+            """import tempfile
+
+from pipeline.notebook_support import kb_refresher
+
+refresher = kb_refresher(OFFLINE)
+if OFFLINE:
+    report = refresher.export("notebook")  # export -> PDF in the temporary kb/reports/
+else:
+    run_id = sorted(refresher.kb.list(refresher.key("runs/")))[-1].rsplit("/", 1)[-1][:-5]
+    report = refresher.load_report(run_id)
+pdf = Path(tempfile.mkdtemp()) / "report.pdf"
+pdf.write_bytes(refresher.kb.get(report.report_key))
+print(report.report_key, f"{pdf.stat().st_size / 1024:.0f} KiB")""",
+        ),
+        ("md", "Raw table rows of page 1, as pdfplumber sees them (note the continuation rows):"),
+        (
+            "code",
+            """import pdfplumber
+
+with pdfplumber.open(pdf) as doc:
+    print(len(doc.pages), "pages")
+    rows = doc.pages[0].extract_table()
+raw = pd.DataFrame(rows[1:], columns=[c.replace("\\n", " ") for c in rows[0]])
+raw[["Number", "Short Description", "Close code", "Root Cause Category"]].head(8)""",
+        ),
+        (
+            "code",
+            """from pipeline.knowledge.pdf_parser import parse_pdf
+
+incidents, stats = parse_pdf(pdf)
+print(stats)
+df = pd.DataFrame([i.model_dump() for i in incidents])
+df[["inc_id", "created_at", "root_cause_category", "close_code", "rca"]].head(10)""",
+        ),
+        ("code", 'df["root_cause_category"].value_counts()'),
+    ],
+    "inc_enrichment": [
+        (
+            "md",
+            "# Incident enrichment\n\nAttach each resolved incident's archived evidence: the "
+            "workflow from the alert text (or a log scan of the namespace ±2 days), then the "
+            "**phase 3 collector** rebuilds the failure from the S3 log archive, so history "
+            "and live failures get their `error_signature` from the same code. Incremental: "
+            "rows already `ok` are never re-processed.",
+        ),
+        ("code", KB_PARAMS),
+        ("code", SETUP),
+        (
+            "code",
+            """from pipeline.knowledge.refresh import ENRICHED_PARQUET, from_parquet
+from pipeline.models import EnrichedIncident
+from pipeline.notebook_support import kb_refresher
+
+refresher = kb_refresher(OFFLINE)
+if OFFLINE:
+    refresher.export("notebook")
+    refresher.parse("notebook")
+    first = refresher.enrich("notebook")
+    print("first run :", first.enrichment)
+    second = refresher.enrich("notebook")
+    print("second run:", second.enrichment)  # ok rows reused, not re-processed
+rows = from_parquet(refresher.kb.get(refresher.key(ENRICHED_PARQUET)), EnrichedIncident)
+df = pd.DataFrame([r.model_dump() for r in rows])
+df["enrichment_status"].value_counts()""",
+        ),
+        ("code", 'pd.crosstab(df["workflow_from"], df["enrichment_status"])'),
+        (
+            "code",
+            """ok = df[df.enrichment_status == "ok"]
+ok[["inc_id", "pipeline", "failed_step", "failure_kind", "error_signature"]].head(10)""",
+        ),
+    ],
+    "rag_index_builder": [
+        (
+            "md",
+            "# RAG index builder\n\nDocuments `pipeline | failed_step | error_signature | "
+            "root_cause_category | rca`, normalised; dense bge-small vectors in a FAISS "
+            "`IndexFlatIP` plus BM25, fused with reciprocal-rank fusion (k=60). The dense "
+            "cosine of each hit is kept: it is the router's similarity.",
+        ),
+        ("code", KB_PARAMS),
+        ("code", SETUP),
+        (
+            "code",
+            """from pipeline.knowledge.retriever import Retriever
+from pipeline.notebook_support import kb_refresher
+
+refresher = kb_refresher(OFFLINE)
+if OFFLINE:
+    refresher.run("notebook")
+retriever = Retriever.load(refresher.kb, refresher.embedder, refresher.prefix)
+retriever.manifest.model_dump()""",
+        ),
+        (
+            "code",
+            'pd.DataFrame([r.model_dump() for r in retriever.rows])[["inc_id", "doc"]].head(5)',
+        ),
+        (
+            "md",
+            "Search with the signatures of failures captured from the live cluster "
+            "(`tests/fixtures/argo`): what an investigation would ask.",
+        ),
+        (
+            "code",
+            """import json
+
+from pipeline import notebook_support as nbs
+
+rows = []
+for meta in nbs.captured_workflows():
+    inc = nbs.incident_for(meta["workflow"], meta["namespace"], pd.Timestamp(meta["created_at"]).to_pydatetime())
+    wf = nbs.collector(meta["workflow"], offline=True).collect(inc)
+    hits = retriever.search_failure(inc.pipeline, wf.failed_step, wf.error_signature, k=3)
+    top = hits[0] if hits else None
+    rows.append({
+        "failed_step": wf.failed_step,
+        "signature": wf.error_signature.splitlines()[0][:70],
+        "top_hit": top.inc_id if top else None,
+        "category": top.root_cause_category if top else None,
+        "dense_cosine": top.dense_cosine if top else 0.0,
+    })
+pd.DataFrame(rows)""",
+        ),
+    ],
+}
+
+
 def build(name: str, cells: list[tuple[str, str]]) -> nbformat.NotebookNode:
     nb = new_notebook()
     nb.metadata["kernelspec"] = {
@@ -251,12 +397,14 @@ def build(name: str, cells: list[tuple[str, str]]) -> nbformat.NotebookNode:
 
 
 def main() -> int:
-    out = ROOT / "notebooks"
-    out.mkdir(exist_ok=True)
-    for name, cells in NOTEBOOKS.items():
-        path = out / f"{name}.ipynb"
-        path.write_text(nbformat.writes(build(name, cells)) + "\n", encoding="utf-8", newline="\n")
-        print(f"wrote {path.relative_to(ROOT)}")
+    for folder, books in (("notebooks", NOTEBOOKS), ("batch", BATCH)):
+        out = ROOT / folder
+        out.mkdir(exist_ok=True)
+        for name, cells in books.items():
+            path = out / f"{name}.ipynb"
+            text = nbformat.writes(build(name, cells)) + "\n"
+            path.write_text(text, encoding="utf-8", newline="\n")
+            print(f"wrote {path.relative_to(ROOT)}")
     return 0
 
 
