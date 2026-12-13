@@ -68,7 +68,7 @@ def test_poller_ships_scaled_to_zero_and_pipeline_has_deadline() -> None:
     assert tpl["spec"]["securityContext"]["runAsUser"] == 10001
     assert tpl["spec"]["securityContext"]["runAsNonRoot"] is True
     steps = [t["name"] for t in tpl["spec"]["templates"]]
-    assert steps == ["pipeline", "parse-inc", "investigate", "merge-fanout"]
+    assert steps == ["pipeline", "parse-inc", "fetch-context", "investigate", "merge-fanout"]
     for t in tpl["spec"]["templates"][1:]:
         assert t["retryStrategy"]["limit"] == "2"
         assert "exitCode) != 2" in t["retryStrategy"]["expression"]

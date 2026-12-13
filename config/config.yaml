@@ -27,6 +27,14 @@ argo:
   argo_base_url: https://localhost:2746
   argo_verify_tls: false # self-signed TLS on the local Argo server
 
+servicenow:
+  # New Relic raises the INC (correlation_id = issue id). Step 0 looks it up, waiting a
+  # little because the INC and the webhook race; if there is still none, it creates the
+  # INC itself with the same correlation id (idempotent).
+  create_missing_inc: true
+  inc_lookup_attempts: 4
+  inc_lookup_delay_s: 5
+
 monitoring:
   new_relic_region: US
   poll_interval_s: 60

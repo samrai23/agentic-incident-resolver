@@ -1,0 +1,1297 @@
+{
+ "metadata": {
+  "annotations": {
+   "workflows.argoproj.io/pod-name-format": "v2",
+   "workflows.argoproj.io/trace-id": "4c642e4945ad387203cf12158a37f040"
+  },
+  "creationTimestamp": "2026-12-12T13:51:07Z",
+  "generateName": "sales-forecast-",
+  "generation": 6,
+  "labels": {
+   "incident-copilot/client": "freshmart",
+   "incident-copilot/pipeline": "sales-forecast",
+   "incident-copilot/team": "forecasting",
+   "workflows.argoproj.io/completed": "true",
+   "workflows.argoproj.io/phase": "Failed",
+   "workflows.argoproj.io/workflow-template": "sales-forecast"
+  },
+  "name": "sales-forecast-bs6hc",
+  "namespace": "pl-freshmart-ns",
+  "resourceVersion": "35551",
+  "uid": "95d8616b-9087-4eba-8cd6-a19993724741"
+ },
+ "spec": {
+  "arguments": {
+   "parameters": [
+    {
+     "name": "client",
+     "value": "freshmart"
+    }
+   ]
+  },
+  "workflowTemplateRef": {
+   "name": "sales-forecast"
+  }
+ },
+ "status": {
+  "artifactGCStatus": {
+   "notSpecified": true
+  },
+  "artifactRepositoryRef": {
+   "artifactRepository": {
+    "s3": {
+     "accessKeySecret": {
+      "key": "accesskey",
+      "name": "s3-credentials"
+     },
+     "bucket": "argo-artifacts",
+     "endpoint": "seaweedfs.storage.svc.cluster.local:8333",
+     "insecure": true,
+     "keyFormat": "argo-wf-artifacts/{{workflow.namespace}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{workflow.name}}/{{pod.name}}",
+     "region": "us-east-1",
+     "secretKeySecret": {
+      "key": "secretkey",
+      "name": "s3-credentials"
+     }
+    }
+   },
+   "configMap": "artifact-repositories",
+   "key": "default-v1",
+   "namespace": "pl-freshmart-ns"
+  },
+  "conditions": [
+   {
+    "status": "False",
+    "type": "PodRunning"
+   },
+   {
+    "status": "True",
+    "type": "Completed"
+   }
+  ],
+  "estimatedDuration": 30,
+  "finishedAt": "2026-12-12T13:51:47Z",
+  "message": "child 'sales-forecast-bs6hc-1105033105' failed",
+  "nodes": {
+   "sales-forecast-bs6hc": {
+    "children": [
+     "sales-forecast-bs6hc-4292983394"
+    ],
+    "displayName": "sales-forecast-bs6hc",
+    "estimatedDuration": 30,
+    "finishedAt": "2026-12-12T13:51:27Z",
+    "id": "sales-forecast-bs6hc",
+    "message": "child 'sales-forecast-bs6hc-1105033105' failed",
+    "name": "sales-forecast-bs6hc",
+    "outboundNodes": [
+     "sales-forecast-bs6hc-1105033105"
+    ],
+    "phase": "Failed",
+    "progress": "1/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 6
+    },
+    "startedAt": "2026-12-12T13:51:07Z",
+    "templateName": "main",
+    "templateScope": "local/",
+    "type": "Steps"
+   },
+   "sales-forecast-bs6hc-1004422975": {
+    "boundaryID": "sales-forecast-bs6hc",
+    "children": [
+     "sales-forecast-bs6hc-1105033105"
+    ],
+    "displayName": "[1]",
+    "estimatedDuration": 10,
+    "finishedAt": "2026-12-12T13:51:27Z",
+    "id": "sales-forecast-bs6hc-1004422975",
+    "message": "child 'sales-forecast-bs6hc-1105033105' failed",
+    "name": "sales-forecast-bs6hc[1]",
+    "nodeFlag": {},
+    "phase": "Failed",
+    "progress": "0/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 3
+    },
+    "startedAt": "2026-12-12T13:51:17Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "sales-forecast-bs6hc-1105033105": {
+    "boundaryID": "sales-forecast-bs6hc",
+    "displayName": "feature-builder",
+    "estimatedDuration": 3,
+    "finishedAt": "2026-12-12T13:51:19Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "sales-forecast-bs6hc-1105033105",
+    "message": "main: Error (exit code 1)",
+    "name": "sales-forecast-bs6hc[1].feature-builder",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-freshmart-ns/2026/12/12/sales-forecast-bs6hc/sales-forecast-bs6hc-feature-builder-1105033105/main.log"
+       }
+      }
+     ],
+     "exitCode": "1"
+    },
+    "phase": "Failed",
+    "progress": "0/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 3
+    },
+    "startedAt": "2026-12-12T13:51:17Z",
+    "taskResultSynced": true,
+    "templateName": "feature-builder",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "sales-forecast-bs6hc-1910652602": {
+    "boundaryID": "sales-forecast-bs6hc-2888777931",
+    "children": [
+     "sales-forecast-bs6hc-2874954209"
+    ],
+    "displayName": "push-failure-event",
+    "finishedAt": "2026-12-12T13:51:47Z",
+    "id": "sales-forecast-bs6hc-1910652602",
+    "inputs": {
+     "parameters": [
+      {
+       "name": "final-message",
+       "value": "sales-forecast-bs6hc [main] Failed: child 'sales-forecast-bs6hc-1105033105' failed; [1] [] Failed: child 'sales-forecast-bs6hc-1105033105' failed; feature-builder [feature-builder] Failed: main: Error (exit code 1)"
+      }
+     ]
+    },
+    "name": "sales-forecast-bs6hc.onExit[1].push-failure-event",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-freshmart-ns/2026/12/12/sales-forecast-bs6hc/sales-forecast-bs6hc-push-failure-event-2874954209/main.log"
+       }
+      }
+     ],
+     "exitCode": "0"
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T13:51:37Z",
+    "templateName": "push-failure-event",
+    "templateScope": "local/",
+    "type": "Retry"
+   },
+   "sales-forecast-bs6hc-2353099813": {
+    "boundaryID": "sales-forecast-bs6hc",
+    "children": [
+     "sales-forecast-bs6hc-1004422975"
+    ],
+    "displayName": "input-sanity",
+    "estimatedDuration": 3,
+    "finishedAt": "2026-12-12T13:51:09Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "sales-forecast-bs6hc-2353099813",
+    "name": "sales-forecast-bs6hc[0].input-sanity",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-freshmart-ns/2026/12/12/sales-forecast-bs6hc/sales-forecast-bs6hc-input-sanity-2353099813/main.log"
+       }
+      }
+     ],
+     "exitCode": "0"
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 3
+    },
+    "startedAt": "2026-12-12T13:51:07Z",
+    "taskResultSynced": true,
+    "templateName": "input-sanity",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "sales-forecast-bs6hc-2582001895": {
+    "boundaryID": "sales-forecast-bs6hc-2888777931",
+    "children": [
+     "sales-forecast-bs6hc-3101065457"
+    ],
+    "displayName": "[0]",
+    "finishedAt": "2026-12-12T13:51:37Z",
+    "id": "sales-forecast-bs6hc-2582001895",
+    "name": "sales-forecast-bs6hc.onExit[0]",
+    "nodeFlag": {},
+    "phase": "Succeeded",
+    "progress": "2/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 5
+    },
+    "startedAt": "2026-12-12T13:51:27Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "sales-forecast-bs6hc-2649259466": {
+    "boundaryID": "sales-forecast-bs6hc-2888777931",
+    "children": [
+     "sales-forecast-bs6hc-1910652602"
+    ],
+    "displayName": "[1]",
+    "finishedAt": "2026-12-12T13:51:47Z",
+    "id": "sales-forecast-bs6hc-2649259466",
+    "name": "sales-forecast-bs6hc.onExit[1]",
+    "nodeFlag": {},
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T13:51:37Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "sales-forecast-bs6hc-2874954209": {
+    "boundaryID": "sales-forecast-bs6hc-2888777931",
+    "displayName": "push-failure-event(0)",
+    "finishedAt": "2026-12-12T13:51:40Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "sales-forecast-bs6hc-2874954209",
+    "inputs": {
+     "parameters": [
+      {
+       "name": "final-message",
+       "value": "sales-forecast-bs6hc [main] Failed: child 'sales-forecast-bs6hc-1105033105' failed; [1] [] Failed: child 'sales-forecast-bs6hc-1105033105' failed; feature-builder [feature-builder] Failed: main: Error (exit code 1)"
+      }
+     ]
+    },
+    "name": "sales-forecast-bs6hc.onExit[1].push-failure-event(0)",
+    "nodeFlag": {
+     "retried": true
+    },
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-freshmart-ns/2026/12/12/sales-forecast-bs6hc/sales-forecast-bs6hc-push-failure-event-2874954209/main.log"
+       }
+      }
+     ],
+     "exitCode": "0"
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T13:51:37Z",
+    "taskResultSynced": true,
+    "templateName": "push-failure-event",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "sales-forecast-bs6hc-2888777931": {
+    "children": [
+     "sales-forecast-bs6hc-2582001895"
+    ],
+    "displayName": "sales-forecast-bs6hc.onExit",
+    "finishedAt": "2026-12-12T13:51:47Z",
+    "id": "sales-forecast-bs6hc-2888777931",
+    "name": "sales-forecast-bs6hc.onExit",
+    "nodeFlag": {
+     "hooked": true
+    },
+    "outboundNodes": [
+     "sales-forecast-bs6hc-2874954209"
+    ],
+    "phase": "Succeeded",
+    "progress": "2/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 5
+    },
+    "startedAt": "2026-12-12T13:51:27Z",
+    "templateName": "exit-handler",
+    "templateScope": "local/",
+    "type": "Steps"
+   },
+   "sales-forecast-bs6hc-3101065457": {
+    "boundaryID": "sales-forecast-bs6hc-2888777931",
+    "children": [
+     "sales-forecast-bs6hc-2649259466"
+    ],
+    "displayName": "record-failure",
+    "finishedAt": "2026-12-12T13:51:30Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "sales-forecast-bs6hc-3101065457",
+    "inputs": {
+     "parameters": [
+      {
+       "name": "failures",
+       "value": "\"[{\\\"displayName\\\":\\\"sales-forecast-bs6hc\\\",\\\"message\\\":\\\"child 'sales-forecast-bs6hc-1105033105' failed\\\",\\\"templateName\\\":\\\"main\\\",\\\"phase\\\":\\\"Failed\\\",\\\"podName\\\":\\\"sales-forecast-bs6hc\\\",\\\"finishedAt\\\":\\\"2026-12-12T13:51:27Z\\\"},{\\\"displayName\\\":\\\"[1]\\\",\\\"message\\\":\\\"child 'sales-forecast-bs6hc-1105033105' failed\\\",\\\"templateName\\\":\\\"\\\",\\\"phase\\\":\\\"Failed\\\",\\\"podName\\\":\\\"sales-forecast-bs6hc-1004422975\\\",\\\"finishedAt\\\":\\\"2026-12-12T13:51:27Z\\\"},{\\\"displayName\\\":\\\"feature-builder\\\",\\\"message\\\":\\\"main: Error (exit code 1)\\\",\\\"templateName\\\":\\\"feature-builder\\\",\\\"phase\\\":\\\"Failed\\\",\\\"podName\\\":\\\"sales-forecast-bs6hc-feature-builder-1105033105\\\",\\\"finishedAt\\\":\\\"2026-12-12T13:51:19Z\\\"}]\""
+      }
+     ]
+    },
+    "name": "sales-forecast-bs6hc.onExit[0].record-failure",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-freshmart-ns/2026/12/12/sales-forecast-bs6hc/sales-forecast-bs6hc-record-failure-3101065457/main.log"
+       }
+      }
+     ],
+     "exitCode": "0",
+     "parameters": [
+      {
+       "globalName": "FINAL_MESSAGE",
+       "name": "final-message",
+       "value": "sales-forecast-bs6hc [main] Failed: child 'sales-forecast-bs6hc-1105033105' failed; [1] [] Failed: child 'sales-forecast-bs6hc-1105033105' failed; feature-builder [feature-builder] Failed: main: Error (exit code 1)",
+       "valueFrom": {
+        "path": "/tmp/final_message.txt"
+       }
+      }
+     ]
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 3
+    },
+    "startedAt": "2026-12-12T13:51:27Z",
+    "taskResultSynced": true,
+    "templateName": "record-failure",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "sales-forecast-bs6hc-4292983394": {
+    "boundaryID": "sales-forecast-bs6hc",
+    "children": [
+     "sales-forecast-bs6hc-2353099813"
+    ],
+    "displayName": "[0]",
+    "estimatedDuration": 10,
+    "finishedAt": "2026-12-12T13:51:17Z",
+    "id": "sales-forecast-bs6hc-4292983394",
+    "name": "sales-forecast-bs6hc[0]",
+    "nodeFlag": {},
+    "phase": "Succeeded",
+    "progress": "1/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 6
+    },
+    "startedAt": "2026-12-12T13:51:07Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   }
+  },
+  "outputs": {
+   "parameters": [
+    {
+     "name": "FINAL_MESSAGE",
+     "value": "sales-forecast-bs6hc [main] Failed: child 'sales-forecast-bs6hc-1105033105' failed; [1] [] Failed: child 'sales-forecast-bs6hc-1105033105' failed; feature-builder [feature-builder] Failed: main: Error (exit code 1)"
+    }
+   ]
+  },
+  "phase": "Failed",
+  "progress": "3/4",
+  "resourcesDuration": {
+   "cpu": 0,
+   "memory": 11
+  },
+  "startedAt": "2026-12-12T13:51:07Z",
+  "storedTemplates": {
+   "namespaced/sales-forecast/exit-handler": {
+    "inputs": {},
+    "metadata": {},
+    "name": "exit-handler",
+    "outputs": {},
+    "steps": [
+     [
+      {
+       "arguments": {
+        "parameters": [
+         {
+          "name": "failures",
+          "value": "{{workflow.failures}}"
+         }
+        ]
+       },
+       "name": "record-failure",
+       "template": "record-failure",
+       "when": "{{workflow.status}} != Succeeded"
+      }
+     ],
+     [
+      {
+       "arguments": {
+        "parameters": [
+         {
+          "name": "final-message",
+          "value": "{{steps.record-failure.outputs.parameters.final-message}}"
+         }
+        ]
+       },
+       "name": "push-failure-event",
+       "template": "push-failure-event",
+       "when": "{{workflow.status}} != Succeeded"
+      }
+     ]
+    ]
+   },
+   "namespaced/sales-forecast/feature-builder": {
+    "container": {
+     "command": [
+      "python",
+      "/code/sales_forecast/feature_builder.py"
+     ],
+     "env": [
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "MARTS_BASE",
+       "value": "s3://marts"
+      },
+      {
+       "name": "WORK_BASE",
+       "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+      },
+      {
+       "name": "S3_ENDPOINT",
+       "value": "seaweedfs.storage.svc.cluster.local:8333"
+      },
+      {
+       "name": "S3_ACCESS_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "accesskey",
+         "name": "s3-credentials"
+        }
+       }
+      },
+      {
+       "name": "S3_SECRET_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "secretkey",
+         "name": "s3-credentials"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "512Mi"
+      },
+      "requests": {
+       "cpu": "100m",
+       "memory": "128Mi"
+      }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/code/common",
+       "name": "code-common",
+       "readOnly": true
+      },
+      {
+       "mountPath": "/code/sales_forecast",
+       "name": "code-sales-forecast",
+       "readOnly": true
+      }
+     ]
+    },
+    "inputs": {},
+    "metadata": {},
+    "name": "feature-builder",
+    "outputs": {}
+   },
+   "namespaced/sales-forecast/input-sanity": {
+    "container": {
+     "command": [
+      "python",
+      "/code/sales_forecast/input_sanity.py"
+     ],
+     "env": [
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "MARTS_BASE",
+       "value": "s3://marts"
+      },
+      {
+       "name": "WORK_BASE",
+       "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+      },
+      {
+       "name": "S3_ENDPOINT",
+       "value": "seaweedfs.storage.svc.cluster.local:8333"
+      },
+      {
+       "name": "S3_ACCESS_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "accesskey",
+         "name": "s3-credentials"
+        }
+       }
+      },
+      {
+       "name": "S3_SECRET_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "secretkey",
+         "name": "s3-credentials"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "512Mi"
+      },
+      "requests": {
+       "cpu": "100m",
+       "memory": "128Mi"
+      }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/code/common",
+       "name": "code-common",
+       "readOnly": true
+      },
+      {
+       "mountPath": "/code/sales_forecast",
+       "name": "code-sales-forecast",
+       "readOnly": true
+      }
+     ]
+    },
+    "inputs": {},
+    "metadata": {},
+    "name": "input-sanity",
+    "outputs": {}
+   },
+   "namespaced/sales-forecast/main": {
+    "inputs": {},
+    "metadata": {},
+    "name": "main",
+    "outputs": {},
+    "steps": [
+     [
+      {
+       "arguments": {},
+       "name": "input-sanity",
+       "template": "input-sanity"
+      }
+     ],
+     [
+      {
+       "arguments": {},
+       "name": "feature-builder",
+       "template": "feature-builder"
+      }
+     ],
+     [
+      {
+       "arguments": {},
+       "name": "train-model",
+       "template": "train-model"
+      }
+     ]
+    ]
+   },
+   "namespaced/sales-forecast/push-failure-event": {
+    "inputs": {
+     "parameters": [
+      {
+       "name": "final-message"
+      }
+     ]
+    },
+    "metadata": {},
+    "name": "push-failure-event",
+    "outputs": {},
+    "retryStrategy": {
+     "backoff": {
+      "duration": "5s",
+      "factor": "2",
+      "maxDuration": "2m"
+     },
+     "limit": "4",
+     "retryPolicy": "Always"
+    },
+    "script": {
+     "command": [
+      "python"
+     ],
+     "env": [
+      {
+       "name": "WORKFLOW_NAME",
+       "value": "{{workflow.name}}"
+      },
+      {
+       "name": "NAMESPACE",
+       "value": "{{workflow.namespace}}"
+      },
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "PIPELINE",
+       "value": "sales-forecast"
+      },
+      {
+       "name": "WORKFLOW_STATUS",
+       "value": "{{workflow.status}}"
+      },
+      {
+       "name": "FINAL_MESSAGE",
+       "value": "{{inputs.parameters.final-message}}"
+      },
+      {
+       "name": "NR_EVENT_URL",
+       "valueFrom": {
+        "configMapKeyRef": {
+         "key": "NR_EVENT_URL",
+         "name": "incident-monitoring"
+        }
+       }
+      },
+      {
+       "name": "TEAM",
+       "valueFrom": {
+        "configMapKeyRef": {
+         "key": "TEAM",
+         "name": "incident-monitoring"
+        }
+       }
+      },
+      {
+       "name": "NR_LICENSE_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "license-key",
+         "name": "newrelic-license"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "128Mi"
+      },
+      "requests": {
+       "cpu": "10m",
+       "memory": "32Mi"
+      }
+     },
+     "source": "import json, os, urllib.error, urllib.request\nevent = {\n    \"eventType\": \"ArgoWorkflowFailure\",\n    \"workflowName\": os.environ[\"WORKFLOW_NAME\"],\n    \"namespace\": os.environ[\"NAMESPACE\"],\n    \"team\": os.environ.get(\"TEAM\", \"\"),\n    \"client\": os.environ.get(\"CLIENT\", \"\"),\n    \"pipeline\": os.environ.get(\"PIPELINE\", \"\"),\n    \"workflowStatus\": os.environ.get(\"WORKFLOW_STATUS\", \"Failed\"),\n    \"finalMessage\": os.environ.get(\"FINAL_MESSAGE\", \"\")[:4000],\n}\nrequest = urllib.request.Request(\n    os.environ[\"NR_EVENT_URL\"],\n    data=json.dumps([event]).encode(),\n    headers={\"Content-Type\": \"application/json\", \"Api-Key\": os.environ[\"NR_LICENSE_KEY\"]},\n    method=\"POST\",\n)\ntry:\n    with urllib.request.urlopen(request, timeout=15) as response:\n        print(f\"event accepted: HTTP {response.status} {response.read(200).decode()}\")\nexcept urllib.error.HTTPError as exc:\n    raise SystemExit(f\"event rejected: HTTP {exc.code} {exc.read(200).decode()}\")\n"
+    }
+   },
+   "namespaced/sales-forecast/record-failure": {
+    "inputs": {
+     "parameters": [
+      {
+       "name": "failures"
+      }
+     ]
+    },
+    "metadata": {},
+    "name": "record-failure",
+    "outputs": {
+     "parameters": [
+      {
+       "globalName": "FINAL_MESSAGE",
+       "name": "final-message",
+       "valueFrom": {
+        "path": "/tmp/final_message.txt"
+       }
+      }
+     ]
+    },
+    "script": {
+     "command": [
+      "python"
+     ],
+     "env": [
+      {
+       "name": "FAILURES",
+       "value": "{{inputs.parameters.failures}}"
+      },
+      {
+       "name": "WF_STATUS",
+       "value": "{{workflow.status}}"
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {},
+     "source": "import json, os\n# Argo passes {{workflow.failures}} as JSON; it may arrive encoded more than once.\nfailures = os.environ.get(\"FAILURES\") or \"[]\"\nfor _ in range(3):\n    if not isinstance(failures, str):\n        break\n    try:\n        failures = json.loads(failures)\n    except json.JSONDecodeError:\n        failures = []\nif not isinstance(failures, list):\n    failures = []\nparts = []\nfor f in failures:\n    if not isinstance(f, dict):\n        continue\n    msg = f\"{f.get('displayName')} [{f.get('templateName')}] {f.get('phase')}: {f.get('message')}\"\n    if msg not in parts:\n        parts.append(msg)\nfinal = \"; \".join(parts) or f\"workflow {os.environ.get('WF_STATUS', 'Failed')}\"\nwith open(\"/tmp/final_message.txt\", \"w\") as fh:\n    fh.write(final[:4000])\nprint(f\"FINAL_MESSAGE={final[:4000]}\")\n"
+    }
+   },
+   "namespaced/sales-forecast/train-model": {
+    "container": {
+     "command": [
+      "python",
+      "/code/sales_forecast/train_model.py"
+     ],
+     "env": [
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "MARTS_BASE",
+       "value": "s3://marts"
+      },
+      {
+       "name": "WORK_BASE",
+       "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+      },
+      {
+       "name": "S3_ENDPOINT",
+       "value": "seaweedfs.storage.svc.cluster.local:8333"
+      },
+      {
+       "name": "S3_ACCESS_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "accesskey",
+         "name": "s3-credentials"
+        }
+       }
+      },
+      {
+       "name": "S3_SECRET_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "secretkey",
+         "name": "s3-credentials"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "512Mi"
+      },
+      "requests": {
+       "cpu": "100m",
+       "memory": "256Mi"
+      }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/code/common",
+       "name": "code-common",
+       "readOnly": true
+      },
+      {
+       "mountPath": "/code/sales_forecast",
+       "name": "code-sales-forecast",
+       "readOnly": true
+      }
+     ]
+    },
+    "inputs": {},
+    "metadata": {},
+    "name": "train-model",
+    "outputs": {}
+   }
+  },
+  "storedWorkflowTemplateSpec": {
+   "archiveLogs": true,
+   "arguments": {
+    "parameters": [
+     {
+      "name": "client",
+      "value": "freshmart"
+     }
+    ]
+   },
+   "entrypoint": "main",
+   "onExit": "exit-handler",
+   "podGC": {
+    "strategy": "OnPodSuccess"
+   },
+   "serviceAccountName": "pipeline-runner",
+   "templates": [
+    {
+     "inputs": {},
+     "metadata": {},
+     "name": "main",
+     "outputs": {},
+     "steps": [
+      [
+       {
+        "arguments": {},
+        "name": "input-sanity",
+        "template": "input-sanity"
+       }
+      ],
+      [
+       {
+        "arguments": {},
+        "name": "feature-builder",
+        "template": "feature-builder"
+       }
+      ],
+      [
+       {
+        "arguments": {},
+        "name": "train-model",
+        "template": "train-model"
+       }
+      ]
+     ]
+    },
+    {
+     "container": {
+      "command": [
+       "python",
+       "/code/sales_forecast/input_sanity.py"
+      ],
+      "env": [
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "MARTS_BASE",
+        "value": "s3://marts"
+       },
+       {
+        "name": "WORK_BASE",
+        "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+       },
+       {
+        "name": "S3_ENDPOINT",
+        "value": "seaweedfs.storage.svc.cluster.local:8333"
+       },
+       {
+        "name": "S3_ACCESS_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "accesskey",
+          "name": "s3-credentials"
+         }
+        }
+       },
+       {
+        "name": "S3_SECRET_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "secretkey",
+          "name": "s3-credentials"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "512Mi"
+       },
+       "requests": {
+        "cpu": "100m",
+        "memory": "128Mi"
+       }
+      },
+      "volumeMounts": [
+       {
+        "mountPath": "/code/common",
+        "name": "code-common",
+        "readOnly": true
+       },
+       {
+        "mountPath": "/code/sales_forecast",
+        "name": "code-sales-forecast",
+        "readOnly": true
+       }
+      ]
+     },
+     "inputs": {},
+     "metadata": {},
+     "name": "input-sanity",
+     "outputs": {}
+    },
+    {
+     "container": {
+      "command": [
+       "python",
+       "/code/sales_forecast/feature_builder.py"
+      ],
+      "env": [
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "MARTS_BASE",
+        "value": "s3://marts"
+       },
+       {
+        "name": "WORK_BASE",
+        "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+       },
+       {
+        "name": "S3_ENDPOINT",
+        "value": "seaweedfs.storage.svc.cluster.local:8333"
+       },
+       {
+        "name": "S3_ACCESS_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "accesskey",
+          "name": "s3-credentials"
+         }
+        }
+       },
+       {
+        "name": "S3_SECRET_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "secretkey",
+          "name": "s3-credentials"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "512Mi"
+       },
+       "requests": {
+        "cpu": "100m",
+        "memory": "128Mi"
+       }
+      },
+      "volumeMounts": [
+       {
+        "mountPath": "/code/common",
+        "name": "code-common",
+        "readOnly": true
+       },
+       {
+        "mountPath": "/code/sales_forecast",
+        "name": "code-sales-forecast",
+        "readOnly": true
+       }
+      ]
+     },
+     "inputs": {},
+     "metadata": {},
+     "name": "feature-builder",
+     "outputs": {}
+    },
+    {
+     "container": {
+      "command": [
+       "python",
+       "/code/sales_forecast/train_model.py"
+      ],
+      "env": [
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "MARTS_BASE",
+        "value": "s3://marts"
+       },
+       {
+        "name": "WORK_BASE",
+        "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+       },
+       {
+        "name": "S3_ENDPOINT",
+        "value": "seaweedfs.storage.svc.cluster.local:8333"
+       },
+       {
+        "name": "S3_ACCESS_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "accesskey",
+          "name": "s3-credentials"
+         }
+        }
+       },
+       {
+        "name": "S3_SECRET_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "secretkey",
+          "name": "s3-credentials"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "512Mi"
+       },
+       "requests": {
+        "cpu": "100m",
+        "memory": "256Mi"
+       }
+      },
+      "volumeMounts": [
+       {
+        "mountPath": "/code/common",
+        "name": "code-common",
+        "readOnly": true
+       },
+       {
+        "mountPath": "/code/sales_forecast",
+        "name": "code-sales-forecast",
+        "readOnly": true
+       }
+      ]
+     },
+     "inputs": {},
+     "metadata": {},
+     "name": "train-model",
+     "outputs": {}
+    },
+    {
+     "inputs": {},
+     "metadata": {},
+     "name": "exit-handler",
+     "outputs": {},
+     "steps": [
+      [
+       {
+        "arguments": {
+         "parameters": [
+          {
+           "name": "failures",
+           "value": "{{workflow.failures}}"
+          }
+         ]
+        },
+        "name": "record-failure",
+        "template": "record-failure",
+        "when": "{{workflow.status}} != Succeeded"
+       }
+      ],
+      [
+       {
+        "arguments": {
+         "parameters": [
+          {
+           "name": "final-message",
+           "value": "{{steps.record-failure.outputs.parameters.final-message}}"
+          }
+         ]
+        },
+        "name": "push-failure-event",
+        "template": "push-failure-event",
+        "when": "{{workflow.status}} != Succeeded"
+       }
+      ]
+     ]
+    },
+    {
+     "inputs": {
+      "parameters": [
+       {
+        "name": "failures"
+       }
+      ]
+     },
+     "metadata": {},
+     "name": "record-failure",
+     "outputs": {
+      "parameters": [
+       {
+        "globalName": "FINAL_MESSAGE",
+        "name": "final-message",
+        "valueFrom": {
+         "path": "/tmp/final_message.txt"
+        }
+       }
+      ]
+     },
+     "script": {
+      "command": [
+       "python"
+      ],
+      "env": [
+       {
+        "name": "FAILURES",
+        "value": "{{inputs.parameters.failures}}"
+       },
+       {
+        "name": "WF_STATUS",
+        "value": "{{workflow.status}}"
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {},
+      "source": "import json, os\n# Argo passes {{workflow.failures}} as JSON; it may arrive encoded more than once.\nfailures = os.environ.get(\"FAILURES\") or \"[]\"\nfor _ in range(3):\n    if not isinstance(failures, str):\n        break\n    try:\n        failures = json.loads(failures)\n    except json.JSONDecodeError:\n        failures = []\nif not isinstance(failures, list):\n    failures = []\nparts = []\nfor f in failures:\n    if not isinstance(f, dict):\n        continue\n    msg = f\"{f.get('displayName')} [{f.get('templateName')}] {f.get('phase')}: {f.get('message')}\"\n    if msg not in parts:\n        parts.append(msg)\nfinal = \"; \".join(parts) or f\"workflow {os.environ.get('WF_STATUS', 'Failed')}\"\nwith open(\"/tmp/final_message.txt\", \"w\") as fh:\n    fh.write(final[:4000])\nprint(f\"FINAL_MESSAGE={final[:4000]}\")\n"
+     }
+    },
+    {
+     "inputs": {
+      "parameters": [
+       {
+        "name": "final-message"
+       }
+      ]
+     },
+     "metadata": {},
+     "name": "push-failure-event",
+     "outputs": {},
+     "retryStrategy": {
+      "backoff": {
+       "duration": "5s",
+       "factor": "2",
+       "maxDuration": "2m"
+      },
+      "limit": "4",
+      "retryPolicy": "Always"
+     },
+     "script": {
+      "command": [
+       "python"
+      ],
+      "env": [
+       {
+        "name": "WORKFLOW_NAME",
+        "value": "{{workflow.name}}"
+       },
+       {
+        "name": "NAMESPACE",
+        "value": "{{workflow.namespace}}"
+       },
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "PIPELINE",
+        "value": "sales-forecast"
+       },
+       {
+        "name": "WORKFLOW_STATUS",
+        "value": "{{workflow.status}}"
+       },
+       {
+        "name": "FINAL_MESSAGE",
+        "value": "{{inputs.parameters.final-message}}"
+       },
+       {
+        "name": "NR_EVENT_URL",
+        "valueFrom": {
+         "configMapKeyRef": {
+          "key": "NR_EVENT_URL",
+          "name": "incident-monitoring"
+         }
+        }
+       },
+       {
+        "name": "TEAM",
+        "valueFrom": {
+         "configMapKeyRef": {
+          "key": "TEAM",
+          "name": "incident-monitoring"
+         }
+        }
+       },
+       {
+        "name": "NR_LICENSE_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "license-key",
+          "name": "newrelic-license"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "128Mi"
+       },
+       "requests": {
+        "cpu": "10m",
+        "memory": "32Mi"
+       }
+      },
+      "source": "import json, os, urllib.error, urllib.request\nevent = {\n    \"eventType\": \"ArgoWorkflowFailure\",\n    \"workflowName\": os.environ[\"WORKFLOW_NAME\"],\n    \"namespace\": os.environ[\"NAMESPACE\"],\n    \"team\": os.environ.get(\"TEAM\", \"\"),\n    \"client\": os.environ.get(\"CLIENT\", \"\"),\n    \"pipeline\": os.environ.get(\"PIPELINE\", \"\"),\n    \"workflowStatus\": os.environ.get(\"WORKFLOW_STATUS\", \"Failed\"),\n    \"finalMessage\": os.environ.get(\"FINAL_MESSAGE\", \"\")[:4000],\n}\nrequest = urllib.request.Request(\n    os.environ[\"NR_EVENT_URL\"],\n    data=json.dumps([event]).encode(),\n    headers={\"Content-Type\": \"application/json\", \"Api-Key\": os.environ[\"NR_LICENSE_KEY\"]},\n    method=\"POST\",\n)\ntry:\n    with urllib.request.urlopen(request, timeout=15) as response:\n        print(f\"event accepted: HTTP {response.status} {response.read(200).decode()}\")\nexcept urllib.error.HTTPError as exc:\n    raise SystemExit(f\"event rejected: HTTP {exc.code} {exc.read(200).decode()}\")\n"
+     }
+    }
+   ],
+   "ttlStrategy": {
+    "secondsAfterCompletion": 259200
+   },
+   "volumes": [
+    {
+     "configMap": {
+      "name": "code-common"
+     },
+     "name": "code-common"
+    },
+    {
+     "configMap": {
+      "name": "code-sales-forecast"
+     },
+     "name": "code-sales-forecast"
+    }
+   ],
+   "workflowTemplateRef": {
+    "name": "sales-forecast"
+   }
+  }
+ }
+}

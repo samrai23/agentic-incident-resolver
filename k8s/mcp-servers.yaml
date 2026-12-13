@@ -1,0 +1,403 @@
+# MCP servers the copilot's tool-using agents call (phase 3), plus MCP Inspector as the demo UI.
+#
+#   argo-workflows-mcp   :8001  custom, read-only Argo Workflows (summaries, failed nodes, pod logs)
+#   log-mcp              :8002  custom, read-only archived step logs in S3 (works after Argo TTL)
+#   data-quality-mcp     :8003  custom, read-only DuckDB checks on the Parquet marts
+#   kubernetes-mcp-server:8080  off-the-shelf (containers/kubernetes-mcp-server), read_only, core
+#                               toolset, Secrets denied; RBAC below is the real boundary
+#   mcp-inspector        :6274  web UI, preloaded with the four servers (make mcp-ui)
+#
+# All speak Streamable HTTP at /mcp and are ClusterIP only: nothing is exposed outside the
+# cluster; `make mcp-ui` port-forwards the Inspector to 127.0.0.1.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-server
+  namespace: aiops
+automountServiceAccountToken: false # custom servers talk to Argo server / S3, not the K8s API
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubernetes-mcp-server
+  namespace: aiops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubernetes-mcp-reader
+rules:
+  # Read-only, and no Secrets: the agent may inspect workloads, never credentials.
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events", "namespaces", "nodes", "services", "endpoints",
+                "resourcequotas", "limitranges", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflows", "workflowtemplates", "cronworkflows"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubernetes-mcp-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubernetes-mcp-reader
+subjects:
+  - kind: ServiceAccount
+    name: kubernetes-mcp-server
+    namespace: aiops
+---
+# ------------------------------------------------------------------ custom MCP servers
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argo-workflows-mcp
+  namespace: aiops
+  labels: { app: argo-workflows-mcp, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: argo-workflows-mcp }
+  template:
+    metadata:
+      labels: { app: argo-workflows-mcp }
+    spec:
+      serviceAccountName: mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "mcp_servers.argo_workflows_mcp", "--port", "8001"]
+          env:
+            - { name: MCP_ALLOWED_HOSTS, value: "argo-workflows-mcp.aiops,argo-workflows-mcp.aiops.svc,argo-workflows-mcp.aiops.svc.cluster.local" }
+          envFrom:
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: mcp, containerPort: 8001 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8001 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8001 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 25m, memory: 96Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: argo-workflows-mcp
+  namespace: aiops
+spec:
+  selector: { app: argo-workflows-mcp }
+  ports:
+    - { name: mcp, port: 8001, targetPort: 8001 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-mcp
+  namespace: aiops
+  labels: { app: log-mcp, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: log-mcp }
+  template:
+    metadata:
+      labels: { app: log-mcp }
+    spec:
+      serviceAccountName: mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "mcp_servers.log_mcp", "--port", "8002"]
+          env:
+            - { name: MCP_ALLOWED_HOSTS, value: "log-mcp.aiops,log-mcp.aiops.svc,log-mcp.aiops.svc.cluster.local" }
+          envFrom:
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: mcp, containerPort: 8002 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8002 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8002 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 25m, memory: 96Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-mcp
+  namespace: aiops
+spec:
+  selector: { app: log-mcp }
+  ports:
+    - { name: mcp, port: 8002, targetPort: 8002 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: data-quality-mcp
+  namespace: aiops
+  labels: { app: data-quality-mcp, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: data-quality-mcp }
+  template:
+    metadata:
+      labels: { app: data-quality-mcp }
+    spec:
+      serviceAccountName: mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "mcp_servers.data_quality_mcp", "--port", "8003"]
+          env:
+            - { name: MCP_ALLOWED_HOSTS, value: "data-quality-mcp.aiops,data-quality-mcp.aiops.svc,data-quality-mcp.aiops.svc.cluster.local" }
+            - { name: HOME, value: /tmp } # DuckDB keeps its secret/extension state under $HOME
+          envFrom:
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: mcp, containerPort: 8003 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8003 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8003 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 768Mi }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: data-quality-mcp
+  namespace: aiops
+spec:
+  selector: { app: data-quality-mcp }
+  ports:
+    - { name: mcp, port: 8003, targetPort: 8003 }
+---
+# ------------------------------------------------------------- off-the-shelf Kubernetes MCP
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubernetes-mcp-server-config
+  namespace: aiops
+data:
+  config.toml: |
+    # containers/kubernetes-mcp-server v0.1.3. Unknown keys fail the load.
+    port = "8080"
+    read_only = true
+    toolsets = ["core"]
+    stateless = true
+
+    [[denied_resources]]
+    group = ""
+    version = "v1"
+    kind = "Secret"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubernetes-mcp-server
+  namespace: aiops
+  labels: { app: kubernetes-mcp-server, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kubernetes-mcp-server }
+  template:
+    metadata:
+      labels: { app: kubernetes-mcp-server }
+    spec:
+      serviceAccountName: kubernetes-mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: quay.io/containers/kubernetes_mcp_server:v0.1.3
+          imagePullPolicy: IfNotPresent
+          args: ["--config", "/etc/kubernetes-mcp-server/config.toml"]
+          ports:
+            - { name: mcp, containerPort: 8080 }
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/kubernetes-mcp-server, readOnly: true }
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: config
+          configMap: { name: kubernetes-mcp-server-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubernetes-mcp-server
+  namespace: aiops
+spec:
+  selector: { app: kubernetes-mcp-server }
+  ports:
+    - { name: mcp, port: 8080, targetPort: 8080 }
+---
+# -------------------------------------------------------------------------- MCP Inspector
+# Web UI to browse each server's tools, call them and see the JSON live. `--config` is the
+# Inspector's read-only server list (v2), so the four servers are there on first load.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcp-inspector-servers
+  namespace: aiops
+data:
+  mcp.json: |
+    {
+      "mcpServers": {
+        "argo-workflows": { "type": "streamable-http", "url": "http://argo-workflows-mcp:8001/mcp" },
+        "archived-logs":  { "type": "streamable-http", "url": "http://log-mcp:8002/mcp" },
+        "data-quality":   { "type": "streamable-http", "url": "http://data-quality-mcp:8003/mcp" },
+        "kubernetes":     { "type": "streamable-http", "url": "http://kubernetes-mcp-server:8080/mcp" }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-inspector
+  namespace: aiops
+  labels: { app: mcp-inspector, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: mcp-inspector }
+  template:
+    metadata:
+      labels: { app: mcp-inspector }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: inspector
+          image: ghcr.io/modelcontextprotocol/inspector:2.17.0
+          imagePullPolicy: IfNotPresent
+          args: ["--web", "--config", "/etc/mcp-inspector/mcp.json"]
+          env:
+            # No OS keychain in a container; the servers need no secrets, keep none on disk.
+            - { name: MCP_INSPECTOR_SECRET_STORE, value: memory }
+          ports:
+            - { name: web, containerPort: 6274 }
+            - { name: sandbox, containerPort: 6275 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 6274 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 6274 }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: servers, mountPath: /etc/mcp-inspector, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: servers
+          configMap: { name: mcp-inspector-servers }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-inspector
+  namespace: aiops
+spec:
+  selector: { app: mcp-inspector }
+  ports:
+    - { name: web, port: 6274, targetPort: 6274 }
+    - { name: sandbox, port: 6275, targetPort: 6275 }

@@ -59,3 +59,4 @@ CRLF line endings in `.sh` files cause errors like `$'\r': command not found`.
 | `make: bash: command not found` | Run `make` from Git Bash, not PowerShell/cmd. |
 | Port 2746/8333 already in use when creating the cluster | Another process uses the port; stop it, then `make cluster-down && make cluster-up`. |
 | Pipeline pods stuck in `ErrImageNeverPull`/`ImagePullBackOff` for `pipelines:dev` | Images not loaded into kind: `make images`. |
+| After a reboot: `kubectl ... dial tcp 127.0.0.1:5xxxx ... actively refused`, while ports 2746/8333 still work | Hyper-V reserved the block of dynamic ports that held kind's API port (`netsh interface ipv4 show excludedportrange protocol=tcp`). `make fix-apiserver` relays the API to 127.0.0.1:16443 without recreating the cluster. Clusters created from the current `k8s/kind-cluster.yaml` pin port 16443 and don't hit this. |

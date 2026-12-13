@@ -119,3 +119,95 @@ lost webhook; triage retries per step)? Security (shared secret, anchored filter
 create-only RBAC for the Sensor, read-only cluster role, non-root read-only pods,
 secrets only in `.env`)? What would change in production (3-replica JetStream, EventSource
 `authSecret` behind a gateway, NetworkPolicies, real New Relic → ServiceNow integration)?
+
+---
+
+## v3 alignment (between phases 2 and 3)
+
+The user supplied a "v3 production" design. It was adopted where it improves the project
+(layout, names, typed models, `config/config.yaml`, separate Argo steps, notebooks, MCP
+servers, GKE path), while keeping what makes this project free and reproducible (kind, S3,
+the free LLM tier). Every decision is listed in BUILD_SPEC §2a and ADR-18. The restructure
+was verified before moving on: 163 unit tests and `make verify-phase2` 3/3 on kind.
+
+## Phase 3: evidence and the MCP tool layer
+
+**Built.**
+
+```
+incident.json ──▶ fetch-context ──▶ workflow_failure.json
+                   │  Argo API (workflow, nodes, FINAL_MESSAGE)
+                   │    └─ 404 / outage ─▶ S3 log archive (rebuild nodes from keys + FINAL_MESSAGE)
+                   │  failing pod's main.log (S3, else live pod log)
+                   │  log extractor: traceback, ERROR/WARN, our files, normalised signature
+                   │  data quality (DuckDB over s3://marts): schema, volume, nulls,
+                   │    value contracts, freshness, missing periods
+MCP servers (same code): argo-workflows · archived-logs · data-quality  + kubernetes (off the shelf)
+MCP Inspector (web UI) ──▶ all four, in-cluster
+```
+
+- `parse-inc` now resolves the ServiceNow INC (payload → correlation id with retries →
+  create), and never fails the run if ServiceNow is down.
+- `fetch-context` is a new Argo step; `pipeline/aiops_pipeline.py` chains the steps
+  in-process for local runs.
+- Three custom read-only MCP servers (mcp 2.3 `MCPServer`, Streamable HTTP, stateless,
+  DNS-rebinding protection, `/healthz`), the off-the-shelf Kubernetes MCP server (read-only,
+  Secrets denied, RBAC without Secrets), and MCP Inspector preloaded with all four.
+- Four v3 notebooks, generated from a script and executed in tests (offline, against
+  captured failures).
+- `scripts/capture_fixtures.py`: runs every scenario on the cluster and saves the real
+  Workflow object, the archived logs (with S3 timestamps) and the marts as test fixtures.
+- GKE: `scripts/deploy_to_gke.sh` (dry run by default) reuses the local setup sections;
+  `docs/gke-deployment.md`.
+
+**Acceptance.** 261 unit tests (collector on 7 captured failures via both paths, leak guard, extractor/node rules/alert parser/INC resolution, DuckDB checks incl. SQL-injection refusal, S3 log store on moto, the MCP servers in-memory and over HTTP, all notebooks executed). `make verify-phase3` 13/13 on kind, 2026-12-13, 13 min 17 s: every scenario end to end with the right step, failure kind, attempt and DQ finding and the INC from ServiceNow; the same evidence rebuilt from the laptop after the run was deleted from Argo; every MCP server through MCP Inspector's CLI, with Secrets denied. Regressions on the same day: phase 1 8/8 (9 min 58 s), phase 2 3/3 (3 min).
+
+**Problems worth telling.**
+
+1. **Tests against reality, not my idea of it.** Instead of hand-written Argo JSON, every
+   scenario was run on the cluster and its real Workflow, archived logs and marts captured.
+   That surfaced facts no mock would have: retries appear as `step(N)` display names;
+   `exitCode` is a string; the OOM message is `main: OOMKilled (exit code 137)` with a
+   container prefix; FINAL_MESSAGE contains structural entries ("No more retries left",
+   "child '…' failed") that must be skipped.
+2. **The workflow outlives its API object.** Argo drops workflows after their TTL, but
+   incidents are investigated later. The collector rebuilds failed nodes from the S3
+   archive alone: the step from the pod name, the attempt from creation order, exit codes
+   from the exit handler's FINAL_MESSAGE log. A test asserts both paths give identical
+   evidence for all seven scenarios.
+3. **git checkouts destroy timestamps.** Attempt order in the archive comes from S3's
+   LastModified; fixture files lose it on checkout. The capture stores the real timestamps
+   in `_index.json` and the local log store prefers them.
+4. **Evidence must point at the cause.** Running the probe on real captures showed two
+   blind spots in the spec: an OOM caused by data volume got no DQ probe, and a zero
+   baseline crash happened in a step reading the mart *indirectly*. Fixed generically
+   (ADR-20): lineage through upstream outputs, value contracts, probe on OOM. Now each
+   scenario has exactly one failing check, or a clean bill of health that points away
+   from data.
+5. **A leak test that cried wolf.** The first scenario-leak check flagged "oom" inside
+   "OOMKilled", which is legitimate evidence. It now matches scenario keys as tokens.
+6. **Dependency drift.** Installing `mcp` pulled in Starlette 1.x, whose TestClient moved
+   to `httpx2`, breaking tests that passed its transport to `httpx` clients. Production
+   code was unaffected; a small bridge transport in `tests/asgi_bridge.py` fixed it.
+7. **Windows reboot vs kind.** After a restart, Hyper-V reserved the dynamic-port block
+   holding kind's random API port: kubectl failed while every other port worked. Fixed
+   without losing the cluster (a socat relay on the kind network, `make fix-apiserver`)
+   and prevented for new clusters (`apiServerPort: 16443`).
+8. **Least privilege for tools an LLM drives.** Identifiers are validated before use
+   (pipeline namespaces only, catalogued tables/columns, archive keys that parse as step
+   logs), so a prompt-injected tool call can't read other namespaces, other buckets or
+   inject SQL. The Kubernetes MCP server runs read-only with Secrets denied, and its RBAC
+   has no Secrets, so the guarantee doesn't depend on one layer.
+
+9. **Evidence is a snapshot in time.** The first full cluster run rebuilt an OOM incident
+   from the archive after later scenarios had reset the marts: every field matched except
+   the volume check, which now passed. Correct behaviour, wrong test: data-quality results
+   describe the data *when collected*. That is why `fetch-context` runs seconds after the
+   alert and the result is persisted as an artifact, instead of being re-derived at
+   investigation time. The test now restores the incident's data before rebuilding.
+
+**Interview angles.** Why share code between the deterministic collector and the MCP
+tools? How do you investigate a failure after the orchestrator forgot it? How do you keep
+an LLM's tools safe (read-only annotations, validation, RBAC, DNS-rebinding protection,
+no K8s token in custom pods)? Why capture fixtures from a real cluster? What makes a good
+error signature (normalisation so recurrences match)?

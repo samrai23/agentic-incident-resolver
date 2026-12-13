@@ -80,7 +80,10 @@ a minute of latency and NerdGraph load); a dedupe table shared by both (one more
 component to operate).
 
 ## ADR-8: Three-step triage workflow (collect / investigate / publish)
-**Status:** accepted (phase 2 skeleton; steps filled in phases 3–6)
+**Status:** accepted (phase 2 skeleton; steps filled in phases 3–6). Renamed in the v3
+alignment (ADR-18): `aiops-incident-pipeline` with `parse-inc → fetch-context →
+investigate → merge-fanout` and artifacts `incident.json → workflow_failure.json →
+rca.json → actions.json`; the reasoning below is unchanged.
 
 **Decision.** Three Argo templates with their own retry policies, passing typed JSON
 artifacts through S3 (`evidence.json` → `diagnosis.json` → `actions.json`), every
@@ -98,7 +101,25 @@ again; each step is visible, retryable and timed separately in the Argo UI.
 **Status:** planned (phase 5)
 
 ## ADR-11: Custom read-only MCP layer sharing code with the deterministic collector
-**Status:** planned (phase 3)
+**Status:** accepted (phase 3)
+
+**Context.** The investigation (phase 5) needs tools an LLM can call: Argo state, step logs,
+data quality. The deterministic `fetch-context` step needs the same facts.
+
+**Decision.** One implementation, two front doors. `pipeline/clients/` (Argo, S3 log store,
+DuckDB data quality) and `pipeline/evidence/` (node rules, log extraction) are plain Python
+used by the collector; `mcp_servers/{argo_workflows,log,data_quality}_mcp` are thin MCP
+wrappers over the same functions. Every tool is annotated `readOnlyHint`/`idempotentHint`,
+takes only validated identifiers (pipeline namespaces `pl-*-ns`, catalogued tables and
+columns, archive keys that parse as step logs) and returns compact structured JSON.
+Expected failures (expired workflow, unknown table) come back as readable tool errors that
+say what to try next. Servers speak Streamable HTTP, stateless with JSON responses (any
+replica can answer), with DNS-rebinding protection (allowed Host/Origin lists) and
+`/healthz` for probes; the custom pods have no Kubernetes API token at all.
+
+**Consequences.** What the agent sees through MCP and what the deterministic step records
+can't drift apart. Tests drive the servers through the SDK's in-memory client and over
+real HTTP; the cluster test drives them through MCP Inspector's CLI.
 
 ## ADR-12: LLM budget guard and cache for the free tier; graceful degradation
 **Status:** planned (phase 5)
@@ -110,7 +131,19 @@ again; each step is visible, retryable and timed separately in the Argo UI.
 **Status:** planned (phase 6)
 
 ## ADR-15: Evidence allow-list
-**Status:** planned (phase 3)
+**Status:** accepted (phase 3)
+
+**Decision.** The evidence (`workflow_failure.json`) is built only from: the Workflow
+object (node phases, exit codes, messages, FINAL_MESSAGE), the failing pod's archived
+`main.log` (or its live log), and data-quality results on the marts the failing step reads
+per `config/pipelines.yaml`. Never: environment variables, Secrets, ConfigMaps, the fault
+injector's ledger, other pods' logs. Signatures are normalised (dates, UUIDs, run suffixes,
+long numbers, addresses) so two runs of the same bug match. The LLM context window is
+capped (100 lines from the traceback start, 8 000 chars).
+
+**Consequences.** A unit test serialises the evidence of all seven captured failures, both
+collection paths, and fails if any scenario key or the injector's ledger appears; the
+cluster test repeats it on live runs.
 
 ## ADR-16: Side effects of an alert go through an outbox
 **Status:** accepted (phase 2, mock observability service)
@@ -141,6 +174,54 @@ anyone allowed to read Sensors in `aiops`. Production would use EventSource `aut
 (a Secret reference) behind a gateway that can add the header.
 
 ---
+
+## ADR-18: v3 layout, names and config (user-approved 2026-12-12)
+**Status:** accepted
+
+**Decision.** Follow the v3 production guide's repository layout (`pipeline/`, `argo/`,
+`k8s/`, `docker/`, `config/`, `notebooks/`, `mcp_servers/`), model names
+(`IncidentContext`, `WorkflowFailure`, `RCAResponse`), step and resource names, and a
+non-secret `config/config.yaml` (precedence env > `.env` > config.yaml > defaults; unknown
+keys fail). Kept from the original spec where v3 would cost money or lose a property:
+kind, S3 (SeaweedFS), the free LLM tier, the hybrid index, the human-resolved feedback
+loop, exactly-once naming. Real New Relic and a ServiceNow developer instance are the
+default where free; the mocks stay as offline test doubles. BUILD_SPEC §2a lists every item.
+
+## ADR-19: MCP SDK 2.x, an off-the-shelf Kubernetes MCP server, MCP Inspector as the UI
+**Status:** accepted (phase 3)
+
+**Decision.**
+- `mcp` 2.3 (`MCPServer`, the renamed FastMCP) for the custom servers.
+- For Kubernetes, `containers/kubernetes-mcp-server` v0.1.3 rather than writing one: TOML
+  config with `read_only = true`, the `core` toolset and Secrets in `denied_resources`;
+  its ServiceAccount is bound to a read-only ClusterRole without Secrets, so RBAC is the
+  real boundary even if the server's own guard failed.
+- MCP Inspector 2.17.0 in the cluster (Node isn't needed on the laptop), with a read-only
+  `--config` listing the four servers; `make mcp-ui` port-forwards it to 127.0.0.1 only,
+  because its backend can spawn processes.
+
+**Consequences.** The demo shows every tool, its schema and live JSON results in a
+browser. Versions are pinned to releases at least two weeks old (newer Inspector tags
+were skipped).
+
+## ADR-20: Data-quality probe on crashes and OOM kills; value contracts
+**Status:** accepted (phase 3)
+
+**Context.** BUILD_SPEC 10.1 probes data quality only for Python exceptions. On the real
+captured failures that missed two things: an OOM kill caused by a catalogue far beyond its designed size
+(volume is the classic OOM cause), and a crash caused by values that break a business rule
+(a zero baseline) in a mart read indirectly, through the previous step's work output.
+
+**Decision.** Probe for `python_exception` and `oom_killed` (not for timeouts or image
+pulls, which data can't explain). Step lineage in `config/pipelines.yaml` lists the marts
+a step reads directly *or through an upstream step's output*. Tables may declare value
+contracts (`ranges: {column: {gt|ge|lt|le}}`), checked by a `value_range` finding, the
+way Great Expectations' between-expectations work. All expectations describe the healthy
+design, never a failure.
+
+**Consequences.** Each of the seven scenarios now gets exactly one failing check that
+points at its cause, or a clean bill of health that points away from data (dependency
+outage, bad deploy).
 
 ## Phase 2 implementation notes
 

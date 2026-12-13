@@ -7,13 +7,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    DUCKDB_EXTENSION_DIRECTORY=/opt/duckdb_extensions
 
 # Dependencies first (cached layer): install the project's requirements from
 # pyproject.toml with an empty package, then drop the package itself.
 COPY pyproject.toml README.md LICENSE /tmp/build/
 RUN mkdir -p /tmp/build/pipeline && echo '__version__ = "0"' > /tmp/build/pipeline/__init__.py \
  && pip install /tmp/build && pip uninstall -y incident-copilot && rm -rf /tmp/build
+
+# DuckDB httpfs pre-installed: the data-quality checks read s3:// marts and pods never
+# download extensions at run time.
+RUN mkdir -p /opt/duckdb_extensions \
+ && python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb_extensions'\"); c.execute('INSTALL httpfs'); c.execute('LOAD httpfs'); print('httpfs ok', duckdb.__version__)" \
+ && chmod -R a+rX /opt/duckdb_extensions
 
 WORKDIR /app
 COPY config/ /app/config/

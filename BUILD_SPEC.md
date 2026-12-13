@@ -610,7 +610,7 @@ incident-copilot/
   - checks: `freshness(table, date_col)`, `missing_periods(table, date_col, freq='W')`, `row_count(table)`, `nulls(table, col)`, `schema_diff(table, expected)`;
   - expected schemas come from `config/pipelines.yaml`.
 - **Collector:** builds `FailureEvidence` from an **allow-list** of fields only: node ids, steps, templates, phases, exit codes, termination reasons, node messages, timestamps, FINAL_MESSAGE, extracted log text, DQ findings and deploy changes. **Never** workflow arguments, labels or annotations.
-- It runs the DQ probe only when `failure_kind == python_exception` and the failing step reads a mart (per `config/pipelines.yaml`).
+- It runs the DQ probe when `failure_kind` is `python_exception` or `oom_killed` (ADR-20) and the failing step reads a mart, directly or through an upstream step's output (per `config/pipelines.yaml`).
 
 ### 10.2 MCP servers (FastMCP, streamable-http, read-only)
 One ASGI app mounts every server at its own path and runs as one Deployment in `aiops`. Each tool has a clear docstring (the LLM reads it) and returns compact JSON, capped by size.
