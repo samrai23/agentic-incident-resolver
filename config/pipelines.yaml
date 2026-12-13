@@ -1,0 +1,42 @@
+# What the incident pipeline knows about the monitored pipelines: their steps, the
+# source file of each step and the marts each step reads, plus the expected schema of
+# every mart. It describes the healthy system only; nothing here hints at a failure.
+#
+# Used by: the alert parser (is this a known pipeline?), the collector (which marts to
+# probe for a data-ish failure), the data-quality checks (schema_diff) and, in phase 5,
+# code lookup (step -> file in pipeline-monorepo).
+pipelines:
+  sales-forecast:
+    repo_dir: sales_forecast
+    steps:
+      input-sanity: { file: input_sanity.py, reads: [transactions] }
+      feature-builder: { file: feature_builder.py, reads: [transactions] }
+      train-model: { file: train_model.py, reads: [sku_catalog] }
+  promo-uplift:
+    repo_dir: promo_uplift
+    steps:
+      load-promos: { file: load_promos.py, reads: [promotions] }
+      uplift-calc: { file: uplift_calc.py, reads: [promotions] } # via load-promos' work output
+      publish-results: { file: publish_results.py, reads: [] }
+
+# Marts live at s3://<marts_bucket>/<client>/<table>.parquet
+tables:
+  transactions:
+    date_column: week_start
+    frequency: W # one row group per store per week
+    freshness_days: 14 # the last complete week must be at most two weeks old
+    key_columns: [store_id, week_start]
+    min_rows: 100
+    schema: { store_id: VARCHAR, week_start: DATE, sales: DOUBLE, units: BIGINT }
+    ranges: { sales: { ge: 0 }, units: { ge: 0 } }
+  sku_catalog:
+    key_columns: [sku_id, store_id]
+    min_rows: 100
+    max_rows: 50000 # capacity planning: train-model is sized for this catalogue
+    schema: { sku_id: VARCHAR, store_id: VARCHAR }
+  promotions:
+    key_columns: [promo_id, store_id]
+    min_rows: 1
+    schema:
+      { promo_id: VARCHAR, store_id: VARCHAR, discount_pct: DOUBLE, promo_sales: DOUBLE, baseline_sales: DOUBLE }
+    ranges: { discount_pct: { ge: 0, le: 100 }, promo_sales: { ge: 0 }, baseline_sales: { gt: 0 } }

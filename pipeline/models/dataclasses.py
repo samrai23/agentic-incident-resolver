@@ -87,7 +87,9 @@ class FailedNode(BaseModel):
 
 class DataQualityFinding(BaseModel):
     table: str
-    check: Literal["freshness", "missing_periods", "row_count", "nulls", "schema_diff"]
+    check: Literal[
+        "freshness", "missing_periods", "row_count", "nulls", "schema_diff", "value_range"
+    ]
     passed: bool
     detail: str
 

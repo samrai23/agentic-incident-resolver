@@ -104,6 +104,9 @@ class Settings(BaseModel):
     servicenow_instance_url: str = ""
     servicenow_user: str = ""
     servicenow_password: SecretStr = SecretStr("")
+    create_missing_inc: bool = True  # step0: create the INC if New Relic didn't
+    inc_lookup_attempts: int = Field(default=4, ge=1, le=20)
+    inc_lookup_delay_s: float = Field(default=5.0, ge=0, le=60)
 
     # Argo / storage
     argo_base_url: str = "https://localhost:2746"

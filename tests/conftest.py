@@ -25,6 +25,20 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_settings(request, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Unit tests never read the developer's .env (it may point at real services)."""
+    if request.node.get_closest_marker("cluster"):
+        yield
+        return
+    from pipeline.settings import get_settings
+
+    monkeypatch.setenv("INCIDENT_COPILOT_ENV_FILE", str(tmp_path / "no-such.env"))
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def seed_params() -> SeedParams:
     return SeedParams(as_of=FIXED_AS_OF, seed=42)

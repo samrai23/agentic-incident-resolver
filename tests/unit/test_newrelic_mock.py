@@ -20,6 +20,7 @@ from pipeline.clients._http import RetryPolicy
 from pipeline.clients.newrelic import NerdGraphClient
 from pipeline.clients.servicenow import HttpServiceNowClient
 from pipeline.models import IssueWebhookPayload
+from tests.asgi_bridge import bridge_transport
 
 LICENSE = "lic-123"
 USER_KEY = "user-456"
@@ -63,7 +64,7 @@ def env(monkeypatch, tmp_path):
             "svc",
             "pw",
             policy=RetryPolicy(attempts=1),
-            transport=sn_client._transport,
+            transport=bridge_transport(sn_client),
         )
 
     nr_app = create_nr(
@@ -195,7 +196,9 @@ def test_nerdgraph_through_the_real_client(env) -> None:
     closed_id = app.state.store.issues()[0]["issue_id"]
     nr.post(f"/admin/issues/{closed_id}/close")
 
-    client = NerdGraphClient("http://testserver/graphql", USER_KEY, 0, transport=nr._transport)
+    client = NerdGraphClient(
+        "http://testserver/graphql", USER_KEY, 0, transport=bridge_transport(nr)
+    )
     activated = client.list_activated()
     assert len(activated) == 1 and activated[0].state == "ACTIVATED"
     assert activated[0].title.endswith("failed for team : forecasting")  # list → text
@@ -203,7 +206,7 @@ def test_nerdgraph_through_the_real_client(env) -> None:
     assert one is not None and one.state == "CLOSED"
     assert client.get_issue("00000000-0000-0000-0000-000000000000") is None
 
-    bad = NerdGraphClient("http://testserver/graphql", "wrong", 0, transport=nr._transport)
+    bad = NerdGraphClient("http://testserver/graphql", "wrong", 0, transport=bridge_transport(nr))
     with pytest.raises(Exception, match="401"):
         bad.list_activated()
 
@@ -215,7 +218,9 @@ def test_nerdgraph_pages_with_next_cursor(env, monkeypatch) -> None:
     monkeypatch.setattr(nr_app_module, "PAGE_SIZE", 2)
     for i in range(5):
         post_events(nr, [EVENT | {"workflowName": f"sales-forecast-a{i}b2c"}])
-    client = NerdGraphClient("http://testserver/graphql", USER_KEY, 0, transport=nr._transport)
+    client = NerdGraphClient(
+        "http://testserver/graphql", USER_KEY, 0, transport=bridge_transport(nr)
+    )
     assert len(client.list_activated()) == 5
 
 

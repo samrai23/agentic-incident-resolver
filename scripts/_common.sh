@@ -19,7 +19,7 @@ esac
 export ROOT IS_WINDOWS
 
 CLUSTER_NAME="${CLUSTER_NAME:-incident-copilot}"
-KCTX="kind-${CLUSTER_NAME}"
+KCTX="${KCTX:-kind-${CLUSTER_NAME}}"  # GKE: deploy_to_gke.sh sets its own context
 export CLUSTER_NAME KCTX
 
 if [[ -x "$ROOT/.venv/Scripts/python.exe" ]]; then

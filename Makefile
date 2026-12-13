@@ -23,7 +23,7 @@ SCENARIO  ?=
 .PHONY: help venv install lint format test test-cluster data cluster-up cluster-down images \
         sync-code seed scenarios inject run reset verify-phase1 clean \
         itsm-seed poller-on poller-off poller-once webhook-on webhook-off urls tunnel \
-        setup-newrelic verify-phase2
+        setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -119,6 +119,10 @@ urls: ## Print the demo UIs
 	@echo "Mock ITSM (incidents)           : http://localhost:9100  (SERVICENOW_USER/PASSWORD in .env)"
 	@echo "Webhook EventSource             : http://localhost:12000/nr-alert"
 	@echo "S3 (SeaweedFS)                  : http://localhost:8333"
+	@echo "MCP Inspector (MCP tools)       : make mcp-ui  -> http://localhost:6274"
+
+mcp-ui: ## MCP Inspector on localhost:6274 (port-forward, preloaded with the MCP servers)
+	bash scripts/mcp_ui.sh
 
 tunnel: ## Real New Relic only: cloudflared tunnel to the webhook (+ configure NR)
 	bash scripts/tunnel.sh --configure
@@ -128,6 +132,12 @@ setup-newrelic: $(VENV_PY) ## Real New Relic only: show the idempotent setup pla
 
 verify-phase2: $(VENV_PY) ## Phase 2 acceptance: failure -> issue + INC -> exactly one triage
 	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase2_trigger.py -v
+
+verify-phase3: $(VENV_PY) ## Phase 3 acceptance: every scenario -> correct evidence; MCP servers live
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase3_context.py -v
+
+fix-apiserver: ## Windows: restore kubectl access if a reboot took kind's API port
+	bash scripts/fix_apiserver_port.sh
 
 clean: ## Remove generated data and caches (keeps .venv and the cluster)
 	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache

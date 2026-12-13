@@ -1,6 +1,7 @@
 # aiops-incident-pipeline (namespace aiops): the online path of the v3 design.
 #
 #   parse-inc      step0  webhook payload -> IncidentContext            incident.json
+#   fetch-context  step1  Argo API / S3 log archive / DQ -> evidence    workflow_failure.json
 #   investigate    2-4    RAG retrieve, score/route, Gemini | HolmesGPT  rca.json      (phase 5)
 #   merge-fanout   step5  archive, notify, ServiceNow writeback, ...     actions.json  (phase 6)
 #
@@ -44,11 +45,16 @@ spec:
       steps:
         - - name: parse-inc
             template: parse-inc
+        - - name: fetch-context
+            template: fetch-context
+            arguments:
+              artifacts:
+                - { name: incident, from: "{{steps.parse-inc.outputs.artifacts.incident}}" }
         - - name: investigate
             template: investigate
             arguments:
               artifacts:
-                - { name: incident, from: "{{steps.parse-inc.outputs.artifacts.incident}}" }
+                - { name: context, from: "{{steps.fetch-context.outputs.artifacts.context}}" }
         - - name: merge-fanout
             template: merge-fanout
             arguments:
@@ -87,7 +93,7 @@ spec:
             path: /tmp/out/incident.json
             archive: { none: {} }
 
-    - name: investigate
+    - name: fetch-context
       retryStrategy: *retry
       inputs:
         artifacts:
@@ -98,8 +104,35 @@ spec:
         command:
           - python
           - -m
-          - pipeline.steps.investigate
+          - pipeline.steps.step1_fetch_context
           - --incident=/tmp/in/incident.json
+          - --out=/tmp/out/workflow_failure.json
+        env: *step-env
+        envFrom: *step-envfrom
+        resources: # DuckDB reads the marts for the data-quality probe
+          requests: { cpu: 100m, memory: 192Mi }
+          limits: { memory: 1Gi }
+        volumeMounts: *step-mounts
+      volumes: *step-volumes
+      outputs:
+        artifacts:
+          - name: context
+            path: /tmp/out/workflow_failure.json
+            archive: { none: {} }
+
+    - name: investigate
+      retryStrategy: *retry
+      inputs:
+        artifacts:
+          - { name: context, path: /tmp/in/workflow_failure.json }
+      container:
+        image: aiops-pipeline:dev
+        imagePullPolicy: IfNotPresent
+        command:
+          - python
+          - -m
+          - pipeline.steps.investigate
+          - --context=/tmp/in/workflow_failure.json
           - --out=/tmp/out/rca.json
         env: *step-env
         envFrom: *step-envfrom

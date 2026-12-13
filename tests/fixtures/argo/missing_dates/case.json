@@ -1,0 +1,8 @@
+{
+ "namespace": "pl-freshmart-ns",
+ "workflow": "sales-forecast-lzm5f",
+ "client": "freshmart",
+ "pipeline": "sales-forecast",
+ "created_at": "2026-12-12T13:50:22Z",
+ "phase": "Failed"
+}

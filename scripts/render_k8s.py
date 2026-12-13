@@ -37,6 +37,8 @@ PLACEHOLDERS = {"", "change-me"}
 
 MOCK_NR_URL = "http://mock-newrelic.monitoring.svc.cluster.local:8080"
 MOCK_SN_URL = "http://mock-servicenow.monitoring.svc.cluster.local:8080"
+CLUSTER_ARGO_URL = "https://argo-server.argo.svc.cluster.local:2746"
+CLUSTER_S3_ENDPOINT = "http://seaweedfs.storage.svc.cluster.local:8333"
 _VAR = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
 
@@ -118,6 +120,10 @@ def resolve_values(env: dict[str, str], env_file: Path = ENV_FILE) -> dict[str, 
         )
         values["CLUSTER_NR_EVENT_URL"] = f"https://{host}/v1/accounts/{acct}/events"
     values["CLUSTER_NEW_RELIC_MOCK_URL"] = MOCK_NR_URL
+    values["CLUSTER_ARGO_URL"] = CLUSTER_ARGO_URL
+    values["CLUSTER_S3_ENDPOINT"] = CLUSTER_S3_ENDPOINT
+    values.setdefault("S3_ACCESS_KEY", "copilot")  # local-only SeaweedFS identity
+    values.setdefault("S3_SECRET_KEY", "copilot-secret")
     values.setdefault("POLL_INTERVAL_S", "60")
     values["NEW_RELIC_MODE"], values["SERVICENOW_MODE"] = nr_mode, sn_mode
     values.setdefault("NEW_RELIC_REGION", "US")

@@ -68,7 +68,11 @@ PIPELINES: dict[str, Pipeline] = {
             "uplift-calc": "uplift_calc.py",
             "publish-results": "publish_results.py",
         },
-        tables={"load-promos": ("promotions",), "uplift-calc": (), "publish-results": ()},
+        tables={
+            "load-promos": ("promotions",),
+            "uplift-calc": ("promotions",),  # via load-promos' work output
+            "publish-results": (),
+        },
     ),
 }
 

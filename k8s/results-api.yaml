@@ -1,5 +1,5 @@
 # results-api: the dependency promo-uplift/publish-results POSTs to.
-# Scenario `upstream_timeout` scales it to 0 replicas; `make reset` scales it back to 1.
+# Fault injection can scale it to 0 replicas; `make reset` scales it back to 1.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

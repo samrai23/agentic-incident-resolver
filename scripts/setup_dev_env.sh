@@ -17,11 +17,24 @@ ARGO_EVENTS_VERSION="${ARGO_EVENTS_VERSION:-v1.9.11}"        # verified 2026-12-
 CLIENTS=("freshmart:forecasting" "urbancart:promo-analytics")
 CACHE="$ROOT/data/cache"
 mkdir -p "$CACHE"
+PLATFORM="${PLATFORM:-kind}"   # kind (local) | gke (scripts/deploy_to_gke.sh sets it)
+
+# Apply a manifest. With IMAGE_REGISTRY set (GKE), our images `<name>:dev` become
+# `<registry>/<name>:<IMAGE_TAG>`; locally the file is applied unchanged.
+kapply() {
+  local file="$1"; shift
+  if [[ -n "${IMAGE_REGISTRY:-}" ]]; then
+    sed -E "s#image: (aiops-pipeline|mocks|pipelines):dev#image: ${IMAGE_REGISTRY}/\1:${IMAGE_TAG:-dev}#" "$file" \
+      | k "$@" apply -f -
+  else
+    k "$@" apply -f "$file"
+  fi
+}
 
 # ---------------------------------------------------------------- preflight
 section_preflight() {
   log "preflight"
-  need docker kind kubectl curl
+  if [[ "$PLATFORM" == "gke" ]]; then need docker kubectl curl; else need docker kind kubectl curl; fi
   docker info >/dev/null 2>&1 || die "Docker engine is not running. Start Docker Desktop ('Engine running') and retry."
   local mem_bytes gib
   mem_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
@@ -35,6 +48,10 @@ section_preflight() {
 
 # ---------------------------------------------------------------- cluster
 section_cluster() {
+  if [[ "$PLATFORM" == "gke" ]]; then
+    k cluster-info >/dev/null || die "cannot reach GKE context $KCTX"
+    log "GKE context $KCTX"; return
+  fi
   if kind get clusters 2>/dev/null | tr -d '\r' | grep -qx "$CLUSTER_NAME"; then
     log "kind cluster '$CLUSTER_NAME' exists"
   else
@@ -47,11 +64,11 @@ section_cluster() {
 # ---------------------------------------------------------------- storage
 section_storage() {
   log "SeaweedFS (namespace storage)"
-  k apply -f "$ROOT/k8s/seaweedfs.yaml" >/dev/null
+  kapply "$ROOT/k8s/seaweedfs.yaml" >/dev/null
   k -n storage rollout status deployment/seaweedfs --timeout=300s
   log "buckets: argo-artifacts, marts, investigations, knowledge-base"
   k -n storage delete job create-buckets --ignore-not-found >/dev/null
-  k apply -f "$ROOT/k8s/buckets-job.yaml" >/dev/null
+  kapply "$ROOT/k8s/buckets-job.yaml" >/dev/null
   k -n storage wait --for=condition=complete job/create-buckets --timeout=300s >/dev/null \
     || { k -n storage logs job/create-buckets || true; die "bucket job failed"; }
   k -n storage logs job/create-buckets | tail -n 5
@@ -79,6 +96,11 @@ section_argo() {
 
 # ---------------------------------------------------------------- images
 section_images() {
+  if [[ "$PLATFORM" == "gke" ]]; then
+    [[ "${SKIP_BUILD:-0}" == "1" ]] || REGISTRY="$IMAGE_REGISTRY" TAG="${IMAGE_TAG:-dev}" \
+      bash "$ROOT/scripts/build_push_images.sh" --push
+    return
+  fi
   if [[ "${SKIP_BUILD:-0}" == "1" ]]; then
     log "SKIP_BUILD=1: not rebuilding images"
     kind load docker-image pipelines:dev mocks:dev aiops-pipeline:dev --name "$CLUSTER_NAME" >/dev/null
@@ -97,7 +119,7 @@ section_clients() {
       "$ROOT/k8s/client-namespace.template.yaml" | k apply -f - >/dev/null
   done
   log "results-api (dependency of promo-uplift/publish-results)"
-  k apply -f "$ROOT/k8s/results-api.yaml" >/dev/null
+  kapply "$ROOT/k8s/results-api.yaml" >/dev/null
   k -n pl-urbancart-ns rollout restart deployment/results-api >/dev/null 2>&1 || true
   k -n pl-urbancart-ns rollout status deployment/results-api --timeout=180s
 }
@@ -110,7 +132,7 @@ section_pipelines() {
   for entry in "${CLIENTS[@]}"; do
     client="${entry%%:*}"
     for tpl in sales-forecast promo-uplift; do
-      k -n "pl-${client}-ns" apply -f "$ROOT/argo/pipelines/${tpl}.yaml" >/dev/null
+      kapply "$ROOT/argo/pipelines/${tpl}.yaml" -n "pl-${client}-ns" >/dev/null
     done
     log "WorkflowTemplates applied in pl-${client}-ns"
   done
@@ -139,8 +161,8 @@ section_argo_events() {
 # ---------------------------------------------------------------- phase 2: aiops + config
 section_aiops() {
   log "aiops namespace, ServiceAccounts, RBAC, artifact repository"
-  k apply -f "$ROOT/k8s/namespace.yaml" >/dev/null
-  k apply -f "$ROOT/k8s/serviceaccounts.yaml" >/dev/null
+  kapply "$ROOT/k8s/namespace.yaml" >/dev/null
+  kapply "$ROOT/k8s/serviceaccounts.yaml" >/dev/null
   k create namespace monitoring --dry-run=client -o yaml | k apply -f - >/dev/null
   log "secrets + config rendered from .env (mock credentials generated on first run)"
   "$PY" "$ROOT/scripts/render_k8s.py" secrets | k apply -f - >/dev/null
@@ -149,7 +171,7 @@ section_aiops() {
 # ---------------------------------------------------------------- phase 2: mocks
 section_mocks() {
   log "mock observability (New Relic-compatible) + mock ITSM (ServiceNow-compatible)"
-  k apply -f "$ROOT/k8s/mocks.yaml" >/dev/null
+  kapply "$ROOT/k8s/mocks.yaml" >/dev/null
   if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
     k -n monitoring rollout restart deployment/mock-servicenow deployment/mock-newrelic >/dev/null
   fi
@@ -163,7 +185,7 @@ section_events() {
   # spec.jetstream.streamConfig is immutable. If it changed, recreate the bus (it only
   # holds in-flight events; the senders retry) and restart its clients afterwards.
   local out
-  if ! out="$(k apply -f "$ROOT/argo/eventbus.yaml" 2>&1)"; then
+  if ! out="$(kapply "$ROOT/argo/eventbus.yaml" 2>&1)"; then
     if grep -q "immutable" <<<"$out"; then
       warn "EventBus config changed an immutable field: recreating aiops/default"
       # The controller refuses to delete a bus while an EventSource/Sensor uses it, and
@@ -173,7 +195,7 @@ section_events() {
       k -n aiops delete eventbus default --wait=false >/dev/null
       k -n aiops annotate eventbus default incident-copilot/nudge="$(date +%s)" --overwrite >/dev/null 2>&1 || true
       k -n aiops wait --for=delete eventbus/default --timeout=180s >/dev/null
-      k apply -f "$ROOT/argo/eventbus.yaml" >/dev/null
+      kapply "$ROOT/argo/eventbus.yaml" >/dev/null
     else
       die "EventBus apply failed: $out"
     fi
@@ -186,14 +208,14 @@ section_events() {
   k -n aiops rollout status statefulset/eventbus-default-js --timeout=300s
 
   log "aiops-incident-pipeline WorkflowTemplate + poller (scaled to 0)"
-  k apply -f "$ROOT/argo/workflow-template.yaml" >/dev/null
-  k apply -f "$ROOT/k8s/poller.yaml" >/dev/null
+  kapply "$ROOT/argo/workflow-template.yaml" >/dev/null
+  kapply "$ROOT/k8s/poller.yaml" >/dev/null
   if [[ "${SKIP_BUILD:-0}" != "1" ]] && [[ "$(k -n aiops get deploy poller -o jsonpath='{.spec.replicas}')" != "0" ]]; then
     k -n aiops rollout restart deployment/poller >/dev/null
   fi
 
   log "EventSource new-relic-webhook (:12000/nr-alert) + Sensor new-relic-sensor"
-  k apply -f "$ROOT/argo/eventsource.yaml" >/dev/null
+  kapply "$ROOT/argo/eventsource.yaml" >/dev/null
   "$PY" "$ROOT/scripts/render_k8s.py" sensor | k apply -f - >/dev/null
   for i in $(seq 1 60); do
     if k -n aiops get deploy -l eventsource-name=new-relic-webhook -o name 2>/dev/null | grep -q . \
@@ -206,14 +228,28 @@ section_events() {
   k -n aiops rollout status "$(k -n aiops get deploy -l sensor-name=new-relic-sensor -o name)" --timeout=180s
 }
 
+# ---------------------------------------------------------------- phase 3: MCP servers
+section_mcp() {
+  log "MCP servers (argo-workflows, archived logs, data quality, kubernetes) + MCP Inspector"
+  kapply "$ROOT/k8s/mcp-servers.yaml" >/dev/null
+  if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
+    k -n aiops rollout restart deployment/argo-workflows-mcp deployment/log-mcp deployment/data-quality-mcp >/dev/null
+  fi
+  local d
+  for d in argo-workflows-mcp log-mcp data-quality-mcp kubernetes-mcp-server mcp-inspector; do
+    k -n aiops rollout status "deployment/$d" --timeout=300s
+  done
+}
+
 summary() {
   cat <<TXT
 
-$(log "platform is up (phases 1-2)")
+$(log "platform is up (phases 1-3)")
   Argo UI/API        : https://localhost:2746   (self-signed TLS; Event Flow page shows the trigger)
   Mock observability : http://localhost:9000    (issues, webhook deliveries, events)
   Mock ITSM          : http://localhost:9100    (user/password: SERVICENOW_USER / _PASSWORD in .env)
   Webhook (EventSrc) : http://localhost:12000/nr-alert
+  MCP Inspector      : make mcp-ui              (port-forward; opens with its token)
   S3 (SeaweedFS)     : http://localhost:8333    (local-only identity copilot / copilot-secret)
   Next               : make seed && make itsm-seed, then  make inject SCENARIO=<name> RUN=1
 TXT
@@ -229,5 +265,6 @@ section_argo_events
 section_aiops
 section_mocks
 section_events
+section_mcp
 section_pipelines
 summary

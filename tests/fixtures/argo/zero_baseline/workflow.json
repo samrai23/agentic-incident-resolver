@@ -1,0 +1,1361 @@
+{
+ "metadata": {
+  "annotations": {
+   "workflows.argoproj.io/pod-name-format": "v2",
+   "workflows.argoproj.io/trace-id": "730e3e50cdc2808f43fe479ab53f6a22"
+  },
+  "creationTimestamp": "2026-12-12T14:00:27Z",
+  "generateName": "promo-uplift-",
+  "generation": 6,
+  "labels": {
+   "incident-copilot/client": "urbancart",
+   "incident-copilot/pipeline": "promo-uplift",
+   "incident-copilot/team": "promo-analytics",
+   "workflows.argoproj.io/completed": "true",
+   "workflows.argoproj.io/phase": "Failed",
+   "workflows.argoproj.io/workflow-template": "promo-uplift"
+  },
+  "name": "promo-uplift-knxmr",
+  "namespace": "pl-urbancart-ns",
+  "resourceVersion": "38320",
+  "uid": "ce6aed82-5fab-4639-898e-2bf5d34f7e87"
+ },
+ "spec": {
+  "arguments": {
+   "parameters": [
+    {
+     "name": "client",
+     "value": "urbancart"
+    }
+   ]
+  },
+  "workflowTemplateRef": {
+   "name": "promo-uplift"
+  }
+ },
+ "status": {
+  "artifactGCStatus": {
+   "notSpecified": true
+  },
+  "artifactRepositoryRef": {
+   "artifactRepository": {
+    "s3": {
+     "accessKeySecret": {
+      "key": "accesskey",
+      "name": "s3-credentials"
+     },
+     "bucket": "argo-artifacts",
+     "endpoint": "seaweedfs.storage.svc.cluster.local:8333",
+     "insecure": true,
+     "keyFormat": "argo-wf-artifacts/{{workflow.namespace}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{workflow.name}}/{{pod.name}}",
+     "region": "us-east-1",
+     "secretKeySecret": {
+      "key": "secretkey",
+      "name": "s3-credentials"
+     }
+    }
+   },
+   "configMap": "artifact-repositories",
+   "key": "default-v1",
+   "namespace": "pl-urbancart-ns"
+  },
+  "conditions": [
+   {
+    "status": "False",
+    "type": "PodRunning"
+   },
+   {
+    "status": "True",
+    "type": "Completed"
+   }
+  ],
+  "estimatedDuration": 30,
+  "finishedAt": "2026-12-12T14:01:07Z",
+  "message": "child 'promo-uplift-knxmr-671911689' failed",
+  "nodes": {
+   "promo-uplift-knxmr": {
+    "children": [
+     "promo-uplift-knxmr-605252192"
+    ],
+    "displayName": "promo-uplift-knxmr",
+    "estimatedDuration": 30,
+    "finishedAt": "2026-12-12T14:00:47Z",
+    "id": "promo-uplift-knxmr",
+    "message": "child 'promo-uplift-knxmr-671911689' failed",
+    "name": "promo-uplift-knxmr",
+    "outboundNodes": [
+     "promo-uplift-knxmr-671911689"
+    ],
+    "phase": "Failed",
+    "progress": "1/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 4
+    },
+    "startedAt": "2026-12-12T14:00:27Z",
+    "templateName": "main",
+    "templateScope": "local/",
+    "type": "Steps"
+   },
+   "promo-uplift-knxmr-174442584": {
+    "boundaryID": "promo-uplift-knxmr-989490809",
+    "children": [
+     "promo-uplift-knxmr-3308790964"
+    ],
+    "displayName": "[1]",
+    "finishedAt": "2026-12-12T14:01:07Z",
+    "id": "promo-uplift-knxmr-174442584",
+    "name": "promo-uplift-knxmr.onExit[1]",
+    "nodeFlag": {},
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 1
+    },
+    "startedAt": "2026-12-12T14:00:57Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "promo-uplift-knxmr-241405965": {
+    "boundaryID": "promo-uplift-knxmr-989490809",
+    "children": [
+     "promo-uplift-knxmr-3301413479"
+    ],
+    "displayName": "[0]",
+    "finishedAt": "2026-12-12T14:00:57Z",
+    "id": "promo-uplift-knxmr-241405965",
+    "name": "promo-uplift-knxmr.onExit[0]",
+    "nodeFlag": {},
+    "phase": "Succeeded",
+    "progress": "2/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 3
+    },
+    "startedAt": "2026-12-12T14:00:47Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "promo-uplift-knxmr-3301413479": {
+    "boundaryID": "promo-uplift-knxmr-989490809",
+    "children": [
+     "promo-uplift-knxmr-174442584"
+    ],
+    "displayName": "record-failure",
+    "finishedAt": "2026-12-12T14:00:50Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "promo-uplift-knxmr-3301413479",
+    "inputs": {
+     "parameters": [
+      {
+       "name": "failures",
+       "value": "\"[{\\\"displayName\\\":\\\"uplift-calc\\\",\\\"message\\\":\\\"main: Error (exit code 1)\\\",\\\"templateName\\\":\\\"uplift-calc\\\",\\\"phase\\\":\\\"Failed\\\",\\\"podName\\\":\\\"promo-uplift-knxmr-uplift-calc-671911689\\\",\\\"finishedAt\\\":\\\"2026-12-12T14:00:40Z\\\"},{\\\"displayName\\\":\\\"[1]\\\",\\\"message\\\":\\\"child 'promo-uplift-knxmr-671911689' failed\\\",\\\"templateName\\\":\\\"\\\",\\\"phase\\\":\\\"Failed\\\",\\\"podName\\\":\\\"promo-uplift-knxmr-672215573\\\",\\\"finishedAt\\\":\\\"2026-12-12T14:00:47Z\\\"},{\\\"displayName\\\":\\\"promo-uplift-knxmr\\\",\\\"message\\\":\\\"child 'promo-uplift-knxmr-671911689' failed\\\",\\\"templateName\\\":\\\"main\\\",\\\"phase\\\":\\\"Failed\\\",\\\"podName\\\":\\\"promo-uplift-knxmr\\\",\\\"finishedAt\\\":\\\"2026-12-12T14:00:47Z\\\"}]\""
+      }
+     ]
+    },
+    "name": "promo-uplift-knxmr.onExit[0].record-failure",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-urbancart-ns/2026/12/12/promo-uplift-knxmr/promo-uplift-knxmr-record-failure-3301413479/main.log"
+       }
+      }
+     ],
+     "exitCode": "0",
+     "parameters": [
+      {
+       "globalName": "FINAL_MESSAGE",
+       "name": "final-message",
+       "value": "uplift-calc [uplift-calc] Failed: main: Error (exit code 1); [1] [] Failed: child 'promo-uplift-knxmr-671911689' failed; promo-uplift-knxmr [main] Failed: child 'promo-uplift-knxmr-671911689' failed",
+       "valueFrom": {
+        "path": "/tmp/final_message.txt"
+       }
+      }
+     ]
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T14:00:47Z",
+    "taskResultSynced": true,
+    "templateName": "record-failure",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "promo-uplift-knxmr-3308790964": {
+    "boundaryID": "promo-uplift-knxmr-989490809",
+    "children": [
+     "promo-uplift-knxmr-3998955231"
+    ],
+    "displayName": "push-failure-event",
+    "finishedAt": "2026-12-12T14:01:07Z",
+    "id": "promo-uplift-knxmr-3308790964",
+    "inputs": {
+     "parameters": [
+      {
+       "name": "final-message",
+       "value": "uplift-calc [uplift-calc] Failed: main: Error (exit code 1); [1] [] Failed: child 'promo-uplift-knxmr-671911689' failed; promo-uplift-knxmr [main] Failed: child 'promo-uplift-knxmr-671911689' failed"
+      }
+     ]
+    },
+    "name": "promo-uplift-knxmr.onExit[1].push-failure-event",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-urbancart-ns/2026/12/12/promo-uplift-knxmr/promo-uplift-knxmr-push-failure-event-3998955231/main.log"
+       }
+      }
+     ],
+     "exitCode": "0"
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 1
+    },
+    "startedAt": "2026-12-12T14:00:57Z",
+    "templateName": "push-failure-event",
+    "templateScope": "local/",
+    "type": "Retry"
+   },
+   "promo-uplift-knxmr-3998955231": {
+    "boundaryID": "promo-uplift-knxmr-989490809",
+    "displayName": "push-failure-event(0)",
+    "finishedAt": "2026-12-12T14:01:00Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "promo-uplift-knxmr-3998955231",
+    "inputs": {
+     "parameters": [
+      {
+       "name": "final-message",
+       "value": "uplift-calc [uplift-calc] Failed: main: Error (exit code 1); [1] [] Failed: child 'promo-uplift-knxmr-671911689' failed; promo-uplift-knxmr [main] Failed: child 'promo-uplift-knxmr-671911689' failed"
+      }
+     ]
+    },
+    "name": "promo-uplift-knxmr.onExit[1].push-failure-event(0)",
+    "nodeFlag": {
+     "retried": true
+    },
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-urbancart-ns/2026/12/12/promo-uplift-knxmr/promo-uplift-knxmr-push-failure-event-3998955231/main.log"
+       }
+      }
+     ],
+     "exitCode": "0"
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 1
+    },
+    "startedAt": "2026-12-12T14:00:57Z",
+    "taskResultSynced": true,
+    "templateName": "push-failure-event",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "promo-uplift-knxmr-4114450577": {
+    "boundaryID": "promo-uplift-knxmr",
+    "children": [
+     "promo-uplift-knxmr-672215573"
+    ],
+    "displayName": "load-promos",
+    "estimatedDuration": 3,
+    "finishedAt": "2026-12-12T14:00:30Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "promo-uplift-knxmr-4114450577",
+    "name": "promo-uplift-knxmr[0].load-promos",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-urbancart-ns/2026/12/12/promo-uplift-knxmr/promo-uplift-knxmr-load-promos-4114450577/main.log"
+       }
+      }
+     ],
+     "exitCode": "0"
+    },
+    "phase": "Succeeded",
+    "progress": "1/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T14:00:27Z",
+    "taskResultSynced": true,
+    "templateName": "load-promos",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "promo-uplift-knxmr-605252192": {
+    "boundaryID": "promo-uplift-knxmr",
+    "children": [
+     "promo-uplift-knxmr-4114450577"
+    ],
+    "displayName": "[0]",
+    "estimatedDuration": 10,
+    "finishedAt": "2026-12-12T14:00:37Z",
+    "id": "promo-uplift-knxmr-605252192",
+    "name": "promo-uplift-knxmr[0]",
+    "nodeFlag": {},
+    "phase": "Succeeded",
+    "progress": "1/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 4
+    },
+    "startedAt": "2026-12-12T14:00:27Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "promo-uplift-knxmr-671911689": {
+    "boundaryID": "promo-uplift-knxmr",
+    "displayName": "uplift-calc",
+    "estimatedDuration": 3,
+    "finishedAt": "2026-12-12T14:00:40Z",
+    "hostNodeName": "incident-copilot-control-plane",
+    "id": "promo-uplift-knxmr-671911689",
+    "message": "main: Error (exit code 1)",
+    "name": "promo-uplift-knxmr[1].uplift-calc",
+    "outputs": {
+     "artifacts": [
+      {
+       "name": "main-logs",
+       "s3": {
+        "key": "argo-wf-artifacts/pl-urbancart-ns/2026/12/12/promo-uplift-knxmr/promo-uplift-knxmr-uplift-calc-671911689/main.log"
+       }
+      }
+     ],
+     "exitCode": "1"
+    },
+    "phase": "Failed",
+    "progress": "0/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T14:00:37Z",
+    "taskResultSynced": true,
+    "templateName": "uplift-calc",
+    "templateScope": "local/",
+    "type": "Pod"
+   },
+   "promo-uplift-knxmr-672215573": {
+    "boundaryID": "promo-uplift-knxmr",
+    "children": [
+     "promo-uplift-knxmr-671911689"
+    ],
+    "displayName": "[1]",
+    "estimatedDuration": 10,
+    "finishedAt": "2026-12-12T14:00:47Z",
+    "id": "promo-uplift-knxmr-672215573",
+    "message": "child 'promo-uplift-knxmr-671911689' failed",
+    "name": "promo-uplift-knxmr[1]",
+    "nodeFlag": {},
+    "phase": "Failed",
+    "progress": "0/1",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 2
+    },
+    "startedAt": "2026-12-12T14:00:37Z",
+    "templateScope": "local/",
+    "type": "StepGroup"
+   },
+   "promo-uplift-knxmr-989490809": {
+    "children": [
+     "promo-uplift-knxmr-241405965"
+    ],
+    "displayName": "promo-uplift-knxmr.onExit",
+    "finishedAt": "2026-12-12T14:01:07Z",
+    "id": "promo-uplift-knxmr-989490809",
+    "name": "promo-uplift-knxmr.onExit",
+    "nodeFlag": {
+     "hooked": true
+    },
+    "outboundNodes": [
+     "promo-uplift-knxmr-3998955231"
+    ],
+    "phase": "Succeeded",
+    "progress": "2/2",
+    "resourcesDuration": {
+     "cpu": 0,
+     "memory": 3
+    },
+    "startedAt": "2026-12-12T14:00:47Z",
+    "templateName": "exit-handler",
+    "templateScope": "local/",
+    "type": "Steps"
+   }
+  },
+  "outputs": {
+   "parameters": [
+    {
+     "name": "FINAL_MESSAGE",
+     "value": "uplift-calc [uplift-calc] Failed: main: Error (exit code 1); [1] [] Failed: child 'promo-uplift-knxmr-671911689' failed; promo-uplift-knxmr [main] Failed: child 'promo-uplift-knxmr-671911689' failed"
+    }
+   ]
+  },
+  "phase": "Failed",
+  "progress": "3/4",
+  "resourcesDuration": {
+   "cpu": 0,
+   "memory": 7
+  },
+  "startedAt": "2026-12-12T14:00:27Z",
+  "storedTemplates": {
+   "namespaced/promo-uplift/exit-handler": {
+    "inputs": {},
+    "metadata": {},
+    "name": "exit-handler",
+    "outputs": {},
+    "steps": [
+     [
+      {
+       "arguments": {
+        "parameters": [
+         {
+          "name": "failures",
+          "value": "{{workflow.failures}}"
+         }
+        ]
+       },
+       "name": "record-failure",
+       "template": "record-failure",
+       "when": "{{workflow.status}} != Succeeded"
+      }
+     ],
+     [
+      {
+       "arguments": {
+        "parameters": [
+         {
+          "name": "final-message",
+          "value": "{{steps.record-failure.outputs.parameters.final-message}}"
+         }
+        ]
+       },
+       "name": "push-failure-event",
+       "template": "push-failure-event",
+       "when": "{{workflow.status}} != Succeeded"
+      }
+     ]
+    ]
+   },
+   "namespaced/promo-uplift/load-promos": {
+    "container": {
+     "command": [
+      "python",
+      "/code/promo_uplift/load_promos.py"
+     ],
+     "env": [
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "MARTS_BASE",
+       "value": "s3://marts"
+      },
+      {
+       "name": "WORK_BASE",
+       "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+      },
+      {
+       "name": "S3_ENDPOINT",
+       "value": "seaweedfs.storage.svc.cluster.local:8333"
+      },
+      {
+       "name": "RESULTS_API_URL",
+       "value": "http://results-api.pl-urbancart-ns.svc.cluster.local/results"
+      },
+      {
+       "name": "RESULTS_API_DEADLINE_S",
+       "value": "30"
+      },
+      {
+       "name": "S3_ACCESS_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "accesskey",
+         "name": "s3-credentials"
+        }
+       }
+      },
+      {
+       "name": "S3_SECRET_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "secretkey",
+         "name": "s3-credentials"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "512Mi"
+      },
+      "requests": {
+       "cpu": "100m",
+       "memory": "128Mi"
+      }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/code/common",
+       "name": "code-common",
+       "readOnly": true
+      },
+      {
+       "mountPath": "/code/promo_uplift",
+       "name": "code-promo-uplift",
+       "readOnly": true
+      }
+     ]
+    },
+    "inputs": {},
+    "metadata": {},
+    "name": "load-promos",
+    "outputs": {}
+   },
+   "namespaced/promo-uplift/main": {
+    "inputs": {},
+    "metadata": {},
+    "name": "main",
+    "outputs": {},
+    "steps": [
+     [
+      {
+       "arguments": {},
+       "name": "load-promos",
+       "template": "load-promos"
+      }
+     ],
+     [
+      {
+       "arguments": {},
+       "name": "uplift-calc",
+       "template": "uplift-calc"
+      }
+     ],
+     [
+      {
+       "arguments": {},
+       "name": "publish-results",
+       "template": "publish-results"
+      }
+     ]
+    ]
+   },
+   "namespaced/promo-uplift/publish-results": {
+    "container": {
+     "command": [
+      "python",
+      "/code/promo_uplift/publish_results.py"
+     ],
+     "env": [
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "MARTS_BASE",
+       "value": "s3://marts"
+      },
+      {
+       "name": "WORK_BASE",
+       "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+      },
+      {
+       "name": "S3_ENDPOINT",
+       "value": "seaweedfs.storage.svc.cluster.local:8333"
+      },
+      {
+       "name": "RESULTS_API_URL",
+       "value": "http://results-api.pl-urbancart-ns.svc.cluster.local/results"
+      },
+      {
+       "name": "RESULTS_API_DEADLINE_S",
+       "value": "30"
+      },
+      {
+       "name": "S3_ACCESS_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "accesskey",
+         "name": "s3-credentials"
+        }
+       }
+      },
+      {
+       "name": "S3_SECRET_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "secretkey",
+         "name": "s3-credentials"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "512Mi"
+      },
+      "requests": {
+       "cpu": "100m",
+       "memory": "128Mi"
+      }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/code/common",
+       "name": "code-common",
+       "readOnly": true
+      },
+      {
+       "mountPath": "/code/promo_uplift",
+       "name": "code-promo-uplift",
+       "readOnly": true
+      }
+     ]
+    },
+    "inputs": {},
+    "metadata": {},
+    "name": "publish-results",
+    "outputs": {},
+    "retryStrategy": {
+     "backoff": {
+      "duration": "5s",
+      "factor": "2"
+     },
+     "limit": "2",
+     "retryPolicy": "Always"
+    }
+   },
+   "namespaced/promo-uplift/push-failure-event": {
+    "inputs": {
+     "parameters": [
+      {
+       "name": "final-message"
+      }
+     ]
+    },
+    "metadata": {},
+    "name": "push-failure-event",
+    "outputs": {},
+    "retryStrategy": {
+     "backoff": {
+      "duration": "5s",
+      "factor": "2",
+      "maxDuration": "2m"
+     },
+     "limit": "4",
+     "retryPolicy": "Always"
+    },
+    "script": {
+     "command": [
+      "python"
+     ],
+     "env": [
+      {
+       "name": "WORKFLOW_NAME",
+       "value": "{{workflow.name}}"
+      },
+      {
+       "name": "NAMESPACE",
+       "value": "{{workflow.namespace}}"
+      },
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "PIPELINE",
+       "value": "promo-uplift"
+      },
+      {
+       "name": "WORKFLOW_STATUS",
+       "value": "{{workflow.status}}"
+      },
+      {
+       "name": "FINAL_MESSAGE",
+       "value": "{{inputs.parameters.final-message}}"
+      },
+      {
+       "name": "NR_EVENT_URL",
+       "valueFrom": {
+        "configMapKeyRef": {
+         "key": "NR_EVENT_URL",
+         "name": "incident-monitoring"
+        }
+       }
+      },
+      {
+       "name": "TEAM",
+       "valueFrom": {
+        "configMapKeyRef": {
+         "key": "TEAM",
+         "name": "incident-monitoring"
+        }
+       }
+      },
+      {
+       "name": "NR_LICENSE_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "license-key",
+         "name": "newrelic-license"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "128Mi"
+      },
+      "requests": {
+       "cpu": "10m",
+       "memory": "32Mi"
+      }
+     },
+     "source": "import json, os, urllib.error, urllib.request\nevent = {\n    \"eventType\": \"ArgoWorkflowFailure\",\n    \"workflowName\": os.environ[\"WORKFLOW_NAME\"],\n    \"namespace\": os.environ[\"NAMESPACE\"],\n    \"team\": os.environ.get(\"TEAM\", \"\"),\n    \"client\": os.environ.get(\"CLIENT\", \"\"),\n    \"pipeline\": os.environ.get(\"PIPELINE\", \"\"),\n    \"workflowStatus\": os.environ.get(\"WORKFLOW_STATUS\", \"Failed\"),\n    \"finalMessage\": os.environ.get(\"FINAL_MESSAGE\", \"\")[:4000],\n}\nrequest = urllib.request.Request(\n    os.environ[\"NR_EVENT_URL\"],\n    data=json.dumps([event]).encode(),\n    headers={\"Content-Type\": \"application/json\", \"Api-Key\": os.environ[\"NR_LICENSE_KEY\"]},\n    method=\"POST\",\n)\ntry:\n    with urllib.request.urlopen(request, timeout=15) as response:\n        print(f\"event accepted: HTTP {response.status} {response.read(200).decode()}\")\nexcept urllib.error.HTTPError as exc:\n    raise SystemExit(f\"event rejected: HTTP {exc.code} {exc.read(200).decode()}\")\n"
+    }
+   },
+   "namespaced/promo-uplift/record-failure": {
+    "inputs": {
+     "parameters": [
+      {
+       "name": "failures"
+      }
+     ]
+    },
+    "metadata": {},
+    "name": "record-failure",
+    "outputs": {
+     "parameters": [
+      {
+       "globalName": "FINAL_MESSAGE",
+       "name": "final-message",
+       "valueFrom": {
+        "path": "/tmp/final_message.txt"
+       }
+      }
+     ]
+    },
+    "script": {
+     "command": [
+      "python"
+     ],
+     "env": [
+      {
+       "name": "FAILURES",
+       "value": "{{inputs.parameters.failures}}"
+      },
+      {
+       "name": "WF_STATUS",
+       "value": "{{workflow.status}}"
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {},
+     "source": "import json, os\n# Argo passes {{workflow.failures}} as JSON; it may arrive encoded more than once.\nfailures = os.environ.get(\"FAILURES\") or \"[]\"\nfor _ in range(3):\n    if not isinstance(failures, str):\n        break\n    try:\n        failures = json.loads(failures)\n    except json.JSONDecodeError:\n        failures = []\nif not isinstance(failures, list):\n    failures = []\nparts = []\nfor f in failures:\n    if not isinstance(f, dict):\n        continue\n    msg = f\"{f.get('displayName')} [{f.get('templateName')}] {f.get('phase')}: {f.get('message')}\"\n    if msg not in parts:\n        parts.append(msg)\nfinal = \"; \".join(parts) or f\"workflow {os.environ.get('WF_STATUS', 'Failed')}\"\nwith open(\"/tmp/final_message.txt\", \"w\") as fh:\n    fh.write(final[:4000])\nprint(f\"FINAL_MESSAGE={final[:4000]}\")\n"
+    }
+   },
+   "namespaced/promo-uplift/uplift-calc": {
+    "container": {
+     "command": [
+      "python",
+      "/code/promo_uplift/uplift_calc.py"
+     ],
+     "env": [
+      {
+       "name": "CLIENT",
+       "value": "{{workflow.parameters.client}}"
+      },
+      {
+       "name": "MARTS_BASE",
+       "value": "s3://marts"
+      },
+      {
+       "name": "WORK_BASE",
+       "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+      },
+      {
+       "name": "S3_ENDPOINT",
+       "value": "seaweedfs.storage.svc.cluster.local:8333"
+      },
+      {
+       "name": "RESULTS_API_URL",
+       "value": "http://results-api.pl-urbancart-ns.svc.cluster.local/results"
+      },
+      {
+       "name": "RESULTS_API_DEADLINE_S",
+       "value": "30"
+      },
+      {
+       "name": "S3_ACCESS_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "accesskey",
+         "name": "s3-credentials"
+        }
+       }
+      },
+      {
+       "name": "S3_SECRET_KEY",
+       "valueFrom": {
+        "secretKeyRef": {
+         "key": "secretkey",
+         "name": "s3-credentials"
+        }
+       }
+      }
+     ],
+     "image": "pipelines:dev",
+     "imagePullPolicy": "IfNotPresent",
+     "name": "",
+     "resources": {
+      "limits": {
+       "memory": "512Mi"
+      },
+      "requests": {
+       "cpu": "100m",
+       "memory": "128Mi"
+      }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/code/common",
+       "name": "code-common",
+       "readOnly": true
+      },
+      {
+       "mountPath": "/code/promo_uplift",
+       "name": "code-promo-uplift",
+       "readOnly": true
+      }
+     ]
+    },
+    "inputs": {},
+    "metadata": {},
+    "name": "uplift-calc",
+    "outputs": {}
+   }
+  },
+  "storedWorkflowTemplateSpec": {
+   "archiveLogs": true,
+   "arguments": {
+    "parameters": [
+     {
+      "name": "client",
+      "value": "urbancart"
+     }
+    ]
+   },
+   "entrypoint": "main",
+   "onExit": "exit-handler",
+   "podGC": {
+    "strategy": "OnPodSuccess"
+   },
+   "serviceAccountName": "pipeline-runner",
+   "templates": [
+    {
+     "inputs": {},
+     "metadata": {},
+     "name": "main",
+     "outputs": {},
+     "steps": [
+      [
+       {
+        "arguments": {},
+        "name": "load-promos",
+        "template": "load-promos"
+       }
+      ],
+      [
+       {
+        "arguments": {},
+        "name": "uplift-calc",
+        "template": "uplift-calc"
+       }
+      ],
+      [
+       {
+        "arguments": {},
+        "name": "publish-results",
+        "template": "publish-results"
+       }
+      ]
+     ]
+    },
+    {
+     "container": {
+      "command": [
+       "python",
+       "/code/promo_uplift/load_promos.py"
+      ],
+      "env": [
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "MARTS_BASE",
+        "value": "s3://marts"
+       },
+       {
+        "name": "WORK_BASE",
+        "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+       },
+       {
+        "name": "S3_ENDPOINT",
+        "value": "seaweedfs.storage.svc.cluster.local:8333"
+       },
+       {
+        "name": "RESULTS_API_URL",
+        "value": "http://results-api.pl-urbancart-ns.svc.cluster.local/results"
+       },
+       {
+        "name": "RESULTS_API_DEADLINE_S",
+        "value": "30"
+       },
+       {
+        "name": "S3_ACCESS_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "accesskey",
+          "name": "s3-credentials"
+         }
+        }
+       },
+       {
+        "name": "S3_SECRET_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "secretkey",
+          "name": "s3-credentials"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "512Mi"
+       },
+       "requests": {
+        "cpu": "100m",
+        "memory": "128Mi"
+       }
+      },
+      "volumeMounts": [
+       {
+        "mountPath": "/code/common",
+        "name": "code-common",
+        "readOnly": true
+       },
+       {
+        "mountPath": "/code/promo_uplift",
+        "name": "code-promo-uplift",
+        "readOnly": true
+       }
+      ]
+     },
+     "inputs": {},
+     "metadata": {},
+     "name": "load-promos",
+     "outputs": {}
+    },
+    {
+     "container": {
+      "command": [
+       "python",
+       "/code/promo_uplift/uplift_calc.py"
+      ],
+      "env": [
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "MARTS_BASE",
+        "value": "s3://marts"
+       },
+       {
+        "name": "WORK_BASE",
+        "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+       },
+       {
+        "name": "S3_ENDPOINT",
+        "value": "seaweedfs.storage.svc.cluster.local:8333"
+       },
+       {
+        "name": "RESULTS_API_URL",
+        "value": "http://results-api.pl-urbancart-ns.svc.cluster.local/results"
+       },
+       {
+        "name": "RESULTS_API_DEADLINE_S",
+        "value": "30"
+       },
+       {
+        "name": "S3_ACCESS_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "accesskey",
+          "name": "s3-credentials"
+         }
+        }
+       },
+       {
+        "name": "S3_SECRET_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "secretkey",
+          "name": "s3-credentials"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "512Mi"
+       },
+       "requests": {
+        "cpu": "100m",
+        "memory": "128Mi"
+       }
+      },
+      "volumeMounts": [
+       {
+        "mountPath": "/code/common",
+        "name": "code-common",
+        "readOnly": true
+       },
+       {
+        "mountPath": "/code/promo_uplift",
+        "name": "code-promo-uplift",
+        "readOnly": true
+       }
+      ]
+     },
+     "inputs": {},
+     "metadata": {},
+     "name": "uplift-calc",
+     "outputs": {}
+    },
+    {
+     "container": {
+      "command": [
+       "python",
+       "/code/promo_uplift/publish_results.py"
+      ],
+      "env": [
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "MARTS_BASE",
+        "value": "s3://marts"
+       },
+       {
+        "name": "WORK_BASE",
+        "value": "s3://argo-artifacts/work/{{workflow.namespace}}/{{workflow.name}}"
+       },
+       {
+        "name": "S3_ENDPOINT",
+        "value": "seaweedfs.storage.svc.cluster.local:8333"
+       },
+       {
+        "name": "RESULTS_API_URL",
+        "value": "http://results-api.pl-urbancart-ns.svc.cluster.local/results"
+       },
+       {
+        "name": "RESULTS_API_DEADLINE_S",
+        "value": "30"
+       },
+       {
+        "name": "S3_ACCESS_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "accesskey",
+          "name": "s3-credentials"
+         }
+        }
+       },
+       {
+        "name": "S3_SECRET_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "secretkey",
+          "name": "s3-credentials"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "512Mi"
+       },
+       "requests": {
+        "cpu": "100m",
+        "memory": "128Mi"
+       }
+      },
+      "volumeMounts": [
+       {
+        "mountPath": "/code/common",
+        "name": "code-common",
+        "readOnly": true
+       },
+       {
+        "mountPath": "/code/promo_uplift",
+        "name": "code-promo-uplift",
+        "readOnly": true
+       }
+      ]
+     },
+     "inputs": {},
+     "metadata": {},
+     "name": "publish-results",
+     "outputs": {},
+     "retryStrategy": {
+      "backoff": {
+       "duration": "5s",
+       "factor": "2"
+      },
+      "limit": "2",
+      "retryPolicy": "Always"
+     }
+    },
+    {
+     "inputs": {},
+     "metadata": {},
+     "name": "exit-handler",
+     "outputs": {},
+     "steps": [
+      [
+       {
+        "arguments": {
+         "parameters": [
+          {
+           "name": "failures",
+           "value": "{{workflow.failures}}"
+          }
+         ]
+        },
+        "name": "record-failure",
+        "template": "record-failure",
+        "when": "{{workflow.status}} != Succeeded"
+       }
+      ],
+      [
+       {
+        "arguments": {
+         "parameters": [
+          {
+           "name": "final-message",
+           "value": "{{steps.record-failure.outputs.parameters.final-message}}"
+          }
+         ]
+        },
+        "name": "push-failure-event",
+        "template": "push-failure-event",
+        "when": "{{workflow.status}} != Succeeded"
+       }
+      ]
+     ]
+    },
+    {
+     "inputs": {
+      "parameters": [
+       {
+        "name": "failures"
+       }
+      ]
+     },
+     "metadata": {},
+     "name": "record-failure",
+     "outputs": {
+      "parameters": [
+       {
+        "globalName": "FINAL_MESSAGE",
+        "name": "final-message",
+        "valueFrom": {
+         "path": "/tmp/final_message.txt"
+        }
+       }
+      ]
+     },
+     "script": {
+      "command": [
+       "python"
+      ],
+      "env": [
+       {
+        "name": "FAILURES",
+        "value": "{{inputs.parameters.failures}}"
+       },
+       {
+        "name": "WF_STATUS",
+        "value": "{{workflow.status}}"
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {},
+      "source": "import json, os\n# Argo passes {{workflow.failures}} as JSON; it may arrive encoded more than once.\nfailures = os.environ.get(\"FAILURES\") or \"[]\"\nfor _ in range(3):\n    if not isinstance(failures, str):\n        break\n    try:\n        failures = json.loads(failures)\n    except json.JSONDecodeError:\n        failures = []\nif not isinstance(failures, list):\n    failures = []\nparts = []\nfor f in failures:\n    if not isinstance(f, dict):\n        continue\n    msg = f\"{f.get('displayName')} [{f.get('templateName')}] {f.get('phase')}: {f.get('message')}\"\n    if msg not in parts:\n        parts.append(msg)\nfinal = \"; \".join(parts) or f\"workflow {os.environ.get('WF_STATUS', 'Failed')}\"\nwith open(\"/tmp/final_message.txt\", \"w\") as fh:\n    fh.write(final[:4000])\nprint(f\"FINAL_MESSAGE={final[:4000]}\")\n"
+     }
+    },
+    {
+     "inputs": {
+      "parameters": [
+       {
+        "name": "final-message"
+       }
+      ]
+     },
+     "metadata": {},
+     "name": "push-failure-event",
+     "outputs": {},
+     "retryStrategy": {
+      "backoff": {
+       "duration": "5s",
+       "factor": "2",
+       "maxDuration": "2m"
+      },
+      "limit": "4",
+      "retryPolicy": "Always"
+     },
+     "script": {
+      "command": [
+       "python"
+      ],
+      "env": [
+       {
+        "name": "WORKFLOW_NAME",
+        "value": "{{workflow.name}}"
+       },
+       {
+        "name": "NAMESPACE",
+        "value": "{{workflow.namespace}}"
+       },
+       {
+        "name": "CLIENT",
+        "value": "{{workflow.parameters.client}}"
+       },
+       {
+        "name": "PIPELINE",
+        "value": "promo-uplift"
+       },
+       {
+        "name": "WORKFLOW_STATUS",
+        "value": "{{workflow.status}}"
+       },
+       {
+        "name": "FINAL_MESSAGE",
+        "value": "{{inputs.parameters.final-message}}"
+       },
+       {
+        "name": "NR_EVENT_URL",
+        "valueFrom": {
+         "configMapKeyRef": {
+          "key": "NR_EVENT_URL",
+          "name": "incident-monitoring"
+         }
+        }
+       },
+       {
+        "name": "TEAM",
+        "valueFrom": {
+         "configMapKeyRef": {
+          "key": "TEAM",
+          "name": "incident-monitoring"
+         }
+        }
+       },
+       {
+        "name": "NR_LICENSE_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "key": "license-key",
+          "name": "newrelic-license"
+         }
+        }
+       }
+      ],
+      "image": "pipelines:dev",
+      "imagePullPolicy": "IfNotPresent",
+      "name": "",
+      "resources": {
+       "limits": {
+        "memory": "128Mi"
+       },
+       "requests": {
+        "cpu": "10m",
+        "memory": "32Mi"
+       }
+      },
+      "source": "import json, os, urllib.error, urllib.request\nevent = {\n    \"eventType\": \"ArgoWorkflowFailure\",\n    \"workflowName\": os.environ[\"WORKFLOW_NAME\"],\n    \"namespace\": os.environ[\"NAMESPACE\"],\n    \"team\": os.environ.get(\"TEAM\", \"\"),\n    \"client\": os.environ.get(\"CLIENT\", \"\"),\n    \"pipeline\": os.environ.get(\"PIPELINE\", \"\"),\n    \"workflowStatus\": os.environ.get(\"WORKFLOW_STATUS\", \"Failed\"),\n    \"finalMessage\": os.environ.get(\"FINAL_MESSAGE\", \"\")[:4000],\n}\nrequest = urllib.request.Request(\n    os.environ[\"NR_EVENT_URL\"],\n    data=json.dumps([event]).encode(),\n    headers={\"Content-Type\": \"application/json\", \"Api-Key\": os.environ[\"NR_LICENSE_KEY\"]},\n    method=\"POST\",\n)\ntry:\n    with urllib.request.urlopen(request, timeout=15) as response:\n        print(f\"event accepted: HTTP {response.status} {response.read(200).decode()}\")\nexcept urllib.error.HTTPError as exc:\n    raise SystemExit(f\"event rejected: HTTP {exc.code} {exc.read(200).decode()}\")\n"
+     }
+    }
+   ],
+   "ttlStrategy": {
+    "secondsAfterCompletion": 259200
+   },
+   "volumes": [
+    {
+     "configMap": {
+      "name": "code-common"
+     },
+     "name": "code-common"
+    },
+    {
+     "configMap": {
+      "name": "code-promo-uplift"
+     },
+     "name": "code-promo-uplift"
+    }
+   ],
+   "workflowTemplateRef": {
+    "name": "promo-uplift"
+   }
+  }
+ }
+}

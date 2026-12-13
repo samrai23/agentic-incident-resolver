@@ -1,0 +1,8 @@
+{
+ "namespace": "pl-urbancart-ns",
+ "workflow": "promo-uplift-j466n",
+ "client": "urbancart",
+ "pipeline": "promo-uplift",
+ "created_at": "2026-12-12T13:54:48Z",
+ "phase": "Failed"
+}
