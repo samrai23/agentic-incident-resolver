@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 
 from pipeline.clients._http import RetryPolicy, UpstreamError
 from pipeline.clients.argo import HttpArgoClient
@@ -149,3 +150,99 @@ def test_argo_get_404_is_none_and_5xx_raises() -> None:
     assert client.get_workflow("aiops", "gone") is None
     with pytest.raises(UpstreamError):
         client.get_workflow("aiops", "bad")
+
+
+@respx.mock
+def test_servicenow_api_key_replaces_basic_auth() -> None:
+    from pipeline.settings import load_settings
+
+    route = respx.get(f"{SN}/api/now/table/incident").mock(
+        return_value=httpx.Response(200, json={"result": [_inc()]})
+    )
+    s = load_settings(
+        env={
+            "SERVICENOW_MODE": "pdi",
+            "SERVICENOW_INSTANCE_URL": SN,
+            "SERVICENOW_AUTH": "apikey",
+            "SERVICENOW_API_KEY": "k-123",
+        }
+    )
+    assert s.missing("servicenow") == []  # no user/password needed with a key
+    with HttpServiceNowClient.from_settings(s, policy=FAST) as client:
+        client.get_incident("INC0010001")
+    sent = route.calls.last.request
+    assert sent.headers["x-sn-apikey"] == "k-123" and "Authorization" not in sent.headers
+    # without the key, the settings say exactly what is missing
+    no_key = load_settings(
+        env={"SERVICENOW_MODE": "pdi", "SERVICENOW_INSTANCE_URL": SN, "SERVICENOW_AUTH": "apikey"}
+    )
+    assert no_key.missing("servicenow") == ["SERVICENOW_API_KEY"]
+    # the mock never gets the key, whatever .env says
+    mock = load_settings(env={"SERVICENOW_AUTH": "apikey", "SERVICENOW_API_KEY": "k-123"})
+    with respx.mock:
+        r = respx.get("http://localhost:9100/api/now/table/incident").mock(
+            return_value=httpx.Response(200, json={"result": []})
+        )
+        with HttpServiceNowClient.from_settings(
+            mock.model_copy(
+                update={"mock_servicenow_user": "u", "mock_servicenow_password": SecretStr("p")}
+            ),
+            policy=FAST,
+        ) as client:
+            client.get_incident("INC0010001")
+        assert "x-sn-apikey" not in r.calls.last.request.headers
+
+
+@respx.mock
+def test_servicenow_oauth_token_is_fetched_once_reused_and_renewed() -> None:
+    from pipeline.clients.servicenow_auth import OAuthError, ServiceNowOAuth
+    from pipeline.settings import load_settings
+
+    now = [1000.0]
+    grants: list[dict[str, str]] = []
+
+    def token(request: httpx.Request) -> httpx.Response:
+        form = dict(httpx.QueryParams(request.content.decode()))
+        grants.append(form)
+        n = len(grants)
+        return httpx.Response(
+            200, json={"access_token": f"t{n}", "refresh_token": f"r{n}", "expires_in": 1800}
+        )
+
+    respx.post(f"{SN}/oauth_token.do").mock(side_effect=token)
+    api = respx.get(f"{SN}/api/now/table/incident").mock(
+        side_effect=lambda req: httpx.Response(
+            401 if req.headers["Authorization"] == "Bearer t2" else 200,
+            json={"result": [_inc()]},
+        )
+    )
+    auth = ServiceNowOAuth(SN, "cid", "csecret", "copilot", "pw", clock=lambda: now[0])
+    client = HttpServiceNowClient(SN, "", "", policy=FAST, auth=auth)
+    client.get_incident("INC0010001")
+    client.get_incident("INC0010001")
+    assert [g["grant_type"] for g in grants] == ["password"]  # one token, reused
+    assert grants[0]["username"] == "copilot" and grants[0]["client_id"] == "cid"
+    assert api.calls.last.request.headers["Authorization"] == "Bearer t1"
+    assert "pw" not in str(api.calls.last.request.headers)  # the password never hits the API
+
+    now[0] += 1800  # expired: the refresh token is used; t2 is then refused (revoked)...
+    client.get_incident("INC0010001")
+    assert [g["grant_type"] for g in grants] == ["password", "refresh_token", "refresh_token"]
+    assert api.calls.last.request.headers["Authorization"] == "Bearer t3"  # ...one retry
+
+    s = load_settings(
+        env={"SERVICENOW_MODE": "pdi", "SERVICENOW_INSTANCE_URL": SN, "SERVICENOW_AUTH": "oauth"}
+    )
+    assert s.missing("servicenow") == [
+        "SERVICENOW_USER",
+        "SERVICENOW_PASSWORD",
+        "SERVICENOW_CLIENT_ID",
+        "SERVICENOW_CLIENT_SECRET",
+    ]
+
+    respx.post(f"{SN}/oauth_token.do").mock(return_value=httpx.Response(401))
+    bad = HttpServiceNowClient(
+        SN, "", "", policy=FAST, auth=ServiceNowOAuth(SN, "c", "s", "u", "wrong")
+    )
+    with pytest.raises(OAuthError, match="SERVICENOW_CLIENT_ID"):
+        bad.get_incident("INC0010001")

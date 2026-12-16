@@ -15,5 +15,5 @@ TOKEN="$(k -n aiops logs deployment/mcp-inspector 2>/dev/null \
 
 log "MCP Inspector: http://localhost:6274/${TOKEN:+?MCP_INSPECTOR_API_TOKEN=$TOKEN}"
 [[ -n "$TOKEN" ]] || warn "token not found in the Inspector log; paste it from: kubectl -n aiops logs deploy/mcp-inspector"
-log "servers: argo-workflows, archived-logs, data-quality, kubernetes (pick one, Connect, Tools)"
+log "servers: argo-workflows, archived-logs, data-quality, incident-history, kubernetes, github (pick one, Connect, Tools)"
 exec kubectl --context "$KCTX" -n aiops port-forward --address 127.0.0.1 svc/mcp-inspector 6274:6274 6275:6275

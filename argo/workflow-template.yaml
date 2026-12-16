@@ -1,9 +1,12 @@
 # aiops-incident-pipeline (namespace aiops): the online path of the v3 design.
 #
-#   parse-inc      step0  webhook payload -> IncidentContext            incident.json
-#   fetch-context  step1  Argo API / S3 log archive / DQ -> evidence    workflow_failure.json
-#   investigate    2-4    RAG retrieve, score/route, Gemini | HolmesGPT  rca.json      (phase 5)
-#   merge-fanout   step5  archive, notify, ServiceNow writeback, ...     actions.json  (phase 6)
+#   parse-inc      step0   webhook payload -> IncidentContext                incident.json
+#   fetch-context  step1   Argo API / S3 log archive / DQ / deploy correlation  workflow_failure.json
+#   rag-retrieve   step2   similar incidents (hybrid RAG) + pipeline code      retrieval.json
+#   score-route    step3   similarity -> one_shot | novel (output parameter)   route.json
+#   gemini-rca     step4a  one-shot structured diagnosis       (when one_shot) rca.json
+#   holmes-rca     step4b  HolmesGPT / ReAct over MCP tools     (when novel)   rca.json
+#   merge-fanout   step5   archive, notify, ServiceNow writeback, ...           actions.json  (phase 6)
 #
 # Submitted by the Sensor (webhook) or the poller (NerdGraph), always named
 # aiops-pipeline-<issueId>, with the webhook body as parameter `webhook-payload`.
@@ -32,7 +35,7 @@ spec:
     fsGroup: 10001
     seccompProfile: { type: RuntimeDefault }
   archiveLogs: true
-  activeDeadlineSeconds: 1800 # a stuck run never takes more than 30 min
+  activeDeadlineSeconds: 2700 # a stuck run never takes more than 45 min
   ttlStrategy:
     secondsAfterCompletion: 604800 # 7 days in the API; artifacts and logs stay in S3
   podGC:
@@ -50,16 +53,58 @@ spec:
             arguments:
               artifacts:
                 - { name: incident, from: "{{steps.parse-inc.outputs.artifacts.incident}}" }
-        - - name: investigate
-            template: investigate
+        - - name: rag-retrieve
+            template: rag-retrieve
             arguments:
               artifacts:
                 - { name: context, from: "{{steps.fetch-context.outputs.artifacts.context}}" }
+        - - name: score-route
+            template: score-route
+            arguments:
+              artifacts:
+                - { name: retrieval, from: "{{steps.rag-retrieve.outputs.artifacts.retrieval}}" }
+        # The branch lives in its own steps template: exactly one of gemini-rca and
+        # holmes-rca runs (the other shows as Skipped), and its output artifact `rca` picks
+        # the one that ran (conditional artifacts work on outputs, not on step arguments).
+        - - name: investigate
+            template: investigate
+            arguments:
+              parameters:
+                - { name: path, value: "{{steps.score-route.outputs.parameters.path}}" }
+              artifacts:
+                - { name: route, from: "{{steps.score-route.outputs.artifacts.route}}" }
         - - name: merge-fanout
             template: merge-fanout
             arguments:
               artifacts:
                 - { name: rca, from: "{{steps.investigate.outputs.artifacts.rca}}" }
+
+    - name: investigate
+      inputs:
+        parameters:
+          - name: path
+        artifacts:
+          - { name: route } # passed straight through to the chosen branch
+      steps:
+        - - name: gemini-rca
+            template: gemini-rca
+            when: "{{inputs.parameters.path}} == one_shot"
+            arguments:
+              artifacts:
+                - { name: route, from: "{{inputs.artifacts.route}}" }
+          - name: holmes-rca
+            template: holmes-rca
+            when: "{{inputs.parameters.path}} == novel"
+            arguments:
+              artifacts:
+                - { name: route, from: "{{inputs.artifacts.route}}" }
+      outputs:
+        artifacts:
+          - name: rca
+            fromExpression: >-
+              steps['gemini-rca'].status == 'Succeeded'
+              ? steps['gemini-rca'].outputs.artifacts.rca
+              : steps['holmes-rca'].outputs.artifacts.rca
 
     - name: parse-inc
       # Exit code 2 = invalid input: retrying can't help, so it is not retried.
@@ -120,7 +165,7 @@ spec:
             path: /tmp/out/workflow_failure.json
             archive: { none: {} }
 
-    - name: investigate
+    - name: rag-retrieve
       retryStrategy: *retry
       inputs:
         artifacts:
@@ -131,14 +176,117 @@ spec:
         command:
           - python
           - -m
-          - pipeline.steps.investigate
+          - pipeline.steps.step2_rag_retrieve
           - --context=/tmp/in/workflow_failure.json
-          - --out=/tmp/out/rca.json
+          - --out=/tmp/out/retrieval.json
+        env: *step-env
+        envFrom: *step-envfrom
+        resources: # the embedding model (ONNX) and the FAISS index are loaded in memory
+          requests: { cpu: 200m, memory: 384Mi }
+          limits: { memory: 1536Mi }
+        volumeMounts: *step-mounts
+      volumes: *step-volumes
+      outputs:
+        artifacts:
+          - name: retrieval
+            path: /tmp/out/retrieval.json
+            archive: { none: {} }
+
+    - name: score-route
+      retryStrategy: *retry
+      inputs:
+        artifacts:
+          - { name: retrieval, path: /tmp/in/retrieval.json }
+      container:
+        image: aiops-pipeline:dev
+        imagePullPolicy: IfNotPresent
+        command:
+          - python
+          - -m
+          - pipeline.steps.step3_score_route
+          - --retrieval=/tmp/in/retrieval.json
+          - --out=/tmp/out/route.json
+          - --path-out=/tmp/out/route.path
         env: *step-env
         envFrom: *step-envfrom
         resources: *step-resources
         volumeMounts: *step-mounts
       volumes: *step-volumes
+      outputs:
+        parameters:
+          - name: path
+            valueFrom: { path: /tmp/out/route.path }
+        artifacts:
+          - name: route
+            path: /tmp/out/route.json
+            archive: { none: {} }
+
+    # LLM steps. A spent budget or an unavailable model still exits 0 with an
+    # evidence-only diagnosis, so a retry here only covers pod-level errors.
+    - name: gemini-rca
+      retryStrategy: &llm-retry
+        limit: "1"
+        retryPolicy: Always
+        expression: 'lastRetry.status == "Error" or (lastRetry.status == "Failed" and asInt(lastRetry.exitCode) != 2)'
+        backoff: { duration: "20s", factor: "2", maxDuration: "5m" }
+      inputs:
+        artifacts:
+          - { name: route, path: /tmp/in/route.json }
+      container:
+        image: aiops-pipeline:dev
+        imagePullPolicy: IfNotPresent
+        command:
+          - python
+          - -m
+          - pipeline.steps.step4a_gemini
+          - --route=/tmp/in/route.json
+          - --out=/tmp/out/rca.json
+        env: &llm-env
+          - { name: RUN_ID, value: "{{workflow.name}}" }
+          - { name: LOG_LEVEL, value: INFO }
+          # The request budget is shared by every investigation through this volume.
+          - { name: LLM_STATE_DB, value: /var/lib/copilot/llm-budget.sqlite }
+          - { name: LLM_CACHE_DIR, value: /var/lib/copilot/llm-cache }
+        envFrom: *step-envfrom
+        resources:
+          requests: { cpu: 50m, memory: 128Mi }
+          limits: { memory: 768Mi }
+        volumeMounts: &llm-mounts
+          - { name: out, mountPath: /tmp/out }
+          - { name: llm-state, mountPath: /var/lib/copilot }
+      volumes: &llm-volumes
+        - name: out
+          emptyDir: {}
+        - name: llm-state
+          persistentVolumeClaim: { claimName: llm-state }
+      outputs:
+        artifacts:
+          - name: rca
+            path: /tmp/out/rca.json
+            archive: { none: {} }
+
+    - name: holmes-rca
+      retryStrategy: *llm-retry
+      inputs:
+        artifacts:
+          - { name: route, path: /tmp/in/route.json }
+      container:
+        # The pipeline image plus HolmesGPT in its own virtualenv (docker/Dockerfile.holmes).
+        image: aiops-holmes:dev
+        imagePullPolicy: IfNotPresent
+        command:
+          - python
+          - -m
+          - pipeline.steps.step4b_holmes
+          - --route=/tmp/in/route.json
+          - --out=/tmp/out/rca.json
+        env: *llm-env
+        envFrom: *step-envfrom
+        resources:
+          requests: { cpu: 200m, memory: 384Mi }
+          limits: { memory: 1536Mi }
+        volumeMounts: *llm-mounts
+      volumes: *llm-volumes
       outputs:
         artifacts:
           - name: rca

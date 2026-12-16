@@ -67,10 +67,42 @@ def test_poller_ships_scaled_to_zero_and_pipeline_has_deadline() -> None:
     # init (artifact loader) and main containers must share one non-root uid
     assert tpl["spec"]["securityContext"]["runAsUser"] == 10001
     assert tpl["spec"]["securityContext"]["runAsNonRoot"] is True
-    steps = [t["name"] for t in tpl["spec"]["templates"]]
-    assert steps == ["pipeline", "parse-inc", "fetch-context", "investigate", "merge-fanout"]
-    for t in tpl["spec"]["templates"][1:]:
-        assert t["retryStrategy"]["limit"] == "2"
+    templates = {t["name"]: t for t in tpl["spec"]["templates"]}
+    assert list(templates) == [
+        "pipeline",
+        "investigate",
+        "parse-inc",
+        "fetch-context",
+        "rag-retrieve",
+        "score-route",
+        "gemini-rca",
+        "holmes-rca",
+        "merge-fanout",
+    ]
+    main = [s[0]["name"] for s in templates["pipeline"]["steps"]]
+    assert main == [
+        "parse-inc",
+        "fetch-context",
+        "rag-retrieve",
+        "score-route",
+        "investigate",
+        "merge-fanout",
+    ]
+    # the branch: two `when` steps in one group; the output artifact picks the one that ran
+    [group] = templates["investigate"]["steps"]
+    assert {s["name"]: s["when"] for s in group} == {
+        "gemini-rca": "{{inputs.parameters.path}} == one_shot",
+        "holmes-rca": "{{inputs.parameters.path}} == novel",
+    }
+    [rca] = templates["investigate"]["outputs"]["artifacts"]
+    assert "steps['gemini-rca']" in rca["fromExpression"]
+    merge_args = templates["pipeline"]["steps"][-1][0]["arguments"]["artifacts"]
+    assert merge_args == [{"name": "rca", "from": "{{steps.investigate.outputs.artifacts.rca}}"}]
+    llm_steps = {"gemini-rca", "holmes-rca"}  # a retry re-spends LLM budget: retry once only
+    for name, t in templates.items():
+        if "container" not in t:
+            continue
+        assert t["retryStrategy"]["limit"] == ("1" if name in llm_steps else "2")
         assert "exitCode) != 2" in t["retryStrategy"]["expression"]
 
 
@@ -102,7 +134,8 @@ def test_mock_credentials_are_generated_once_and_persisted(env_file) -> None:
     first = render_k8s.resolve_values(parse_env_file(env_file), env_file)
     saved = parse_env_file(env_file)
     assert saved["WEBHOOK_SHARED_SECRET"] == first["WEBHOOK_SHARED_SECRET"] != "change-me"
-    assert saved["SERVICENOW_PASSWORD"] and saved["NEW_RELIC_LICENSE_KEY"].startswith("mock-")
+    assert saved["MOCK_SERVICENOW_PASSWORD"] and saved["NEW_RELIC_LICENSE_KEY"].startswith("mock-")
+    assert not saved.get("SERVICENOW_PASSWORD")  # the real login is never invented
     second = render_k8s.resolve_values(parse_env_file(env_file), env_file)
     assert second["WEBHOOK_SHARED_SECRET"] == first["WEBHOOK_SHARED_SECRET"]  # stable
 
@@ -234,3 +267,40 @@ def test_push_failure_event_fails_loudly_on_rejection() -> None:
     finally:
         server.shutdown()
     assert result.returncode != 0 and "HTTP 403" in result.stderr  # so Argo retries it
+
+
+def test_api_key_reaches_pods_only_for_a_real_instance(env_file) -> None:
+    base = {"SERVICENOW_AUTH": "apikey", "SERVICENOW_API_KEY": "k-123"}
+    mock = render_k8s.resolve_values(base, env_file)
+    assert mock["SERVICENOW_AUTH"] == "basic" and mock["CLUSTER_SERVICENOW_API_KEY"] == ""
+    pdi = {"SERVICENOW_MODE": "pdi", "SERVICENOW_INSTANCE_URL": "https://dev0.example"}
+    real = render_k8s.resolve_values(base | pdi, env_file)
+    assert real["SERVICENOW_AUTH"] == "apikey" and real["CLUSTER_SERVICENOW_API_KEY"] == "k-123"
+    docs = {
+        (d["metadata"]["namespace"], d["metadata"]["name"]): d
+        for d in yaml.safe_load_all(render_k8s.render_secrets(real))
+        if d
+    }
+    for key in (("aiops", "copilot-secrets"), ("monitoring", "mock-newrelic-secrets")):
+        assert docs[key]["stringData"]["SERVICENOW_API_KEY"] == "k-123"
+    with pytest.raises(render_k8s.RenderError, match="SERVICENOW_API_KEY"):
+        render_k8s.resolve_values({"SERVICENOW_AUTH": "apikey"} | pdi, env_file)
+
+
+def test_oauth_client_reaches_pods_only_in_oauth_mode(env_file) -> None:
+    pdi = {"SERVICENOW_MODE": "pdi", "SERVICENOW_INSTANCE_URL": "https://dev0.example"}
+    oauth = pdi | {
+        "SERVICENOW_AUTH": "oauth",
+        "SERVICENOW_USER": "copilot",
+        "SERVICENOW_PASSWORD": "pw",
+        "SERVICENOW_CLIENT_ID": "cid",
+        "SERVICENOW_CLIENT_SECRET": "cs",
+        "SERVICENOW_API_KEY": "unused",
+    }
+    v = render_k8s.resolve_values(oauth, env_file)
+    assert v["SERVICENOW_AUTH"] == "oauth" and v["CLUSTER_SERVICENOW_CLIENT_SECRET"] == "cs"
+    assert v["CLUSTER_SERVICENOW_API_KEY"] == ""  # only what the mode uses
+    with pytest.raises(render_k8s.RenderError, match="SERVICENOW_CLIENT_SECRET"):
+        render_k8s.resolve_values(
+            {k: x for k, x in oauth.items() if k != "SERVICENOW_CLIENT_SECRET"}, env_file
+        )

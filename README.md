@@ -28,7 +28,7 @@ are **synthetic**.
 | 2. Trigger + ITSM | New Relic (mock/real), ServiceNow (mock/PDI), Argo Events, poller | **done**: 156 unit tests green; `make verify-phase2` 3/3 on kind (2026-12-12): failure → issue + INC → exactly one triage; duplicate/forged webhooks start nothing; poller covers a lost webhook |
 | 3. Evidence + MCP | fetch-context step (Argo API + S3 archive fallback, log extraction, DuckDB data quality), argo / logs / data-quality MCP servers + off-the-shelf Kubernetes MCP, MCP Inspector, notebooks, GKE script | **done**: 261 unit tests green; `make verify-phase3` 13/13 on kind (2026-12-13): all 7 scenarios give the right step, failure kind, attempt and data-quality finding; same evidence rebuilt from the S3 archive after the run is deleted; all 4 MCP servers answer through MCP Inspector, Secrets denied. Phase 1 (8/8) and 2 (3/3) re-verified |
 | 4. Knowledge base | weekly ServiceNow PDF → parse → enrich (archived logs, same collector) → hybrid index (bge-small/FAISS + BM25, RRF), kb-refresh CronWorkflow, incident-history MCP, batch notebooks | **done**: 317 unit tests green; `make verify-phase4` 4/4 on kind (2026-12-13): index built from the 17-page PDF (120 records, 108 continuation rows merged, 15 junk dropped, 37 enriched from logs); rerun incremental with no rebuild; the history MCP's top hit is the right scenario for all 7 captured failures. Phases 1 (8/8), 2 (3/3) and 3 (13/13) re-verified |
-| 5. Investigation | LLM gateway, router, one-shot, HolmesGPT + ReAct fallback | not started |
+| 5. Investigation | LLM gateway (LiteLLM → Gemini, shared budget guard), rag-retrieve + score-route steps, one-shot diagnosis with the failing code from the `pipelines` branch (GitHub MCP), HolmesGPT over our MCP servers + in-process `pipeline_code` server, LangGraph ReAct fallback, merger guardrails | **done**: 398 unit tests green; `make verify-phase5` 9/9 on kind (2026-12-16) with real Gemini calls: Argo lint passes for both templates; every scenario routed, branch shown in the Argo UI, diagnosis names the right step from the evidence; 6 known patterns one-shot (one diagnosis call each, plus retries when Gemini answered 503), `bad_deploy` correlated to its commit and verified by HolmesGPT with MCP tools. Regressions: phases 2 (3/3) and 4 (4/4) on 2026-12-16; phases 1 (8/8) and 3 (13/13) before the last credential and retry changes |
 | 6. Publish + feedback | archive, notify, ServiceNow writeback, tickets, draft PRs, API | not started |
 | 7. Eval + docs | golden set, metrics, router calibration, demo | not started |
 
@@ -78,12 +78,12 @@ flowchart LR
   CR --> S3
 ```
 
-Built so far: phases 1–4 (pipelines, trigger, evidence, the MCP layer: argo, logs, data quality, incident history, plus the off-the-shelf Kubernetes MCP server; and the weekly knowledge base). LLM paths and fan-out are phases 5–6; see the status table above. Deploying to GKE instead of kind: [docs/gke-deployment.md](docs/gke-deployment.md).
+Built so far: phases 1–5 (pipelines, trigger, evidence, the MCP layer: argo, logs, data quality, incident history, pipeline code, plus the off-the-shelf Kubernetes and GitHub MCP servers; the weekly knowledge base; and the routed LLM investigation). Fan-out is phase 6; see the status table above. Deploying to GKE instead of kind: [docs/gke-deployment.md](docs/gke-deployment.md).
 
-## Quickstart (phases 1–4)
+## Quickstart (phases 1–5)
 
 Prerequisites: Docker Desktop **running** with at least 6–8 GB of memory, `kind`, `kubectl`,
-`make`, Python ≥ 3.10, and Git Bash on Windows (see [docs/setup-windows.md](docs/setup-windows.md)).
+`make`, Python ≥ 3.11, and Git Bash on Windows (see [docs/setup-windows.md](docs/setup-windows.md)).
 
 ```bash
 cp .env.example .env          # defaults work for phase 1; no keys needed
@@ -125,6 +125,16 @@ make mcp-ui                               # incident-history -> search_similar_i
 make kb-local                             # the same refresh offline: data/generated -> data/kb
 # batch/*.ipynb: inc_pdf_parser, inc_enrichment, rag_index_builder (OFFLINE=True needs no cluster)
 make verify-phase4                        # index from the PDF; incremental rerun; hits for every scenario
+
+# phase 5: investigation (needs GEMINI_API_KEY; GitHub mode also GITHUB_* in .env)
+make code-bootstrap YES_PUSH=1            # GitHub mode, once: pipeline code -> `pipelines` branch
+make inject SCENARIO=zero_baseline RUN=1  # Argo UI -> aiops-pipeline-<id>: rag-retrieve -> score-route
+                                          # -> investigate (gemini-rca runs, holmes-rca Skipped) -> rca.json
+make inject SCENARIO=bad_deploy RUN=1 YES_PUSH=1   # a real commit; routed to HolmesGPT (novel)
+make holmes-venv && make mcp-forward      # laptop: Holmes in its own venv; MCP servers on localhost
+make holmes-toolsets                      # Holmes's own view: 48 built-ins disabled, only our MCP servers on
+make investigate PAYLOAD=tests/fixtures/sample_inc_payload.json   # the whole copilot on the laptop
+make verify-phase5                        # every scenario -> routed, real LLM diagnosis (~25 min)
 ```
 
 `make cluster-up` generates local mock credentials (webhook secret, mock keys, ITSM
@@ -138,7 +148,7 @@ Endpoints:
 | Argo UI / API | https://localhost:2746 (self-signed TLS, `--auth-mode=server`, local only) |
 | S3 (SeaweedFS) | http://localhost:8333, identity `copilot` / `copilot-secret` (**local-only, not a secret**) |
 | Mock observability (New Relic-compatible API) | http://localhost:9000: issues, ITSM links, webhook delivery status, recent events |
-| Mock ITSM (ServiceNow-compatible Table API) | http://localhost:9100: incidents, work notes, resolve form (`SERVICENOW_USER` / `SERVICENOW_PASSWORD` from `.env`) |
+| Mock ITSM (ServiceNow-compatible Table API) | http://localhost:9100: incidents, work notes, resolve form (`MOCK_SERVICENOW_USER` / `MOCK_SERVICENOW_PASSWORD` from `.env`) |
 | Argo Events webhook | http://localhost:12000/nr-alert (triggers nothing without the `X-Webhook-Secret` header) |
 | MCP Inspector | `make mcp-ui` → http://localhost:6274 (port-forward to 127.0.0.1 only): argo-workflows, archived-logs, data-quality, incident-history and kubernetes MCP servers, preloaded |
 | Knowledge refresh | https://localhost:2746/cron-workflows/aiops/kb-refresh (weekly CronWorkflow; reports and index in `s3://knowledge-base/kb/`) |

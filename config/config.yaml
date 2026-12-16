@@ -22,6 +22,33 @@ pipeline:
   steps_to_ignore: [record-failure, push-failure-event]
   log_window_lines: 100 # lines kept around a traceback in the LLM context
   holmes_timeout_s: 300
+  code_window_lines: 60 # code shown to the LLM: +/- lines around each of our stack frames
+  deploy_lookback_days: 7 # deploy correlation window when no successful run is known
+
+investigation:
+  # Which model each path uses is chosen in .env (LLM_MODEL, LLM_MODEL_STRONG); the
+  # request budget (LLM_RPM, LLM_RPD) too, because it depends on the user's project.
+  novel_max_llm_calls: 8 # whole novel path, including the final normalising call
+  react_max_tool_calls: 10
+  llm_timeout_s: 120
+  llm_max_retries: 6
+  llm_cache_enabled: false # eval turns it on; identical requests are then served from disk
+  llm_cache_dir: data/cache/llm
+  llm_state_db: data/cache/llm-budget.sqlite # the cluster mounts a shared volume here
+  holmes_bin: holmes
+  # Read-only MCP servers for the novel path. Local runs reach them through
+  # `make mcp-forward`; the cluster ConfigMap points at the Services instead.
+  mcp_argo_url: http://localhost:18001/mcp
+  mcp_log_url: http://localhost:18002/mcp
+  mcp_dq_url: http://localhost:18003/mcp
+  mcp_history_url: http://localhost:18004/mcp
+  mcp_k8s_url: http://localhost:18080/mcp
+
+code:
+  # local: data/pipeline-monorepo (git); github: GITHUB_OWNER/GITHUB_PIPELINE_REPO through
+  # the GitHub MCP server, on the branch that holds the deployed pipeline code.
+  code_repo_path: data/pipeline-monorepo
+  github_mcp_url: http://localhost:8082/
 
 argo:
   argo_base_url: https://localhost:2746

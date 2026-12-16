@@ -24,9 +24,9 @@ def test_history_round_trips_through_the_mock(tmp_path) -> None:
     sn = TestClient(create_app(str(tmp_path / "sn.db"), user="u", password="p"))
     s = load_settings(
         env={
-            "SERVICENOW_INSTANCE_URL": "http://testserver",
-            "SERVICENOW_USER": "u",
-            "SERVICENOW_PASSWORD": "p",
+            "SERVICENOW_MOCK_URL": "http://testserver",
+            "MOCK_SERVICENOW_USER": "u",
+            "MOCK_SERVICENOW_PASSWORD": "p",
         }
     )
     assert seed_servicenow.seed_mock(s, rows, transport=bridge_transport(sn)) == (30, 0)

@@ -66,16 +66,16 @@ def _archived_logs(namespace: str, workflow: str) -> list[str]:
 
 @pytest.fixture(scope="module", autouse=True)
 def healthy_start():
-    _run(PY, "scripts/reset.py")
+    _run(PY, "scripts/reset.py", "--yes-push")
     yield
-    _run(PY, "scripts/reset.py")
+    _run(PY, "scripts/reset.py", "--yes-push")
 
 
 @pytest.mark.parametrize("scenario", list(SCENARIOS))
 def test_scenario_fails_at_expected_step(scenario):
     sc = SCENARIOS[scenario]
-    _run(PY, "scripts/reset.py")
-    _run(PY, "scripts/inject_fault.py", scenario)
+    _run(PY, "scripts/reset.py", "--yes-push")
+    _run(PY, "scripts/inject_fault.py", scenario, "--yes-push")
     info = _pipeline(sc.pipeline)
     assert info.get("phase") in ("Failed", "Error"), info
     assert info["failed_steps"].split(",")[0] == sc.failing_step, info
@@ -90,7 +90,7 @@ def test_scenario_fails_at_expected_step(scenario):
 
 
 def test_reset_makes_all_pipelines_succeed():
-    _run(PY, "scripts/reset.py")
+    _run(PY, "scripts/reset.py", "--yes-push")
     for pipeline in ("sales-forecast", "promo-uplift"):
         info = _pipeline(pipeline)
         assert info.get("phase") == "Succeeded", info

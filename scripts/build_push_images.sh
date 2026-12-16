@@ -8,6 +8,7 @@
 #
 # Images:
 #   aiops-pipeline  docker/Dockerfile.pipeline          pipeline steps, poller, custom MCP servers
+#   aiops-holmes    docker/Dockerfile.holmes            aiops-pipeline + HolmesGPT (novel path)
 #   mocks           docker/Dockerfile.mocks             results-api + offline test doubles
 #   pipelines       docker/Dockerfile.sample-pipelines  the synthetic client pipelines
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
@@ -18,15 +19,17 @@ PUSH=0
 
 declare -A DOCKERFILES=(
   [aiops-pipeline]=docker/Dockerfile.pipeline
+  [aiops-holmes]=docker/Dockerfile.holmes
   [mocks]=docker/Dockerfile.mocks
   [pipelines]=docker/Dockerfile.sample-pipelines
 )
 
 need docker
 names=()
-for image in aiops-pipeline mocks pipelines; do
+for image in aiops-pipeline aiops-holmes mocks pipelines; do  # holmes builds on aiops-pipeline
   log "building ${image}:${TAG}"
-  docker build -q -f "$ROOT/${DOCKERFILES[$image]}" -t "${image}:${TAG}" "$ROOT" >/dev/null
+  docker build -q -f "$ROOT/${DOCKERFILES[$image]}" --build-arg "BASE=aiops-pipeline:${TAG}" \
+    -t "${image}:${TAG}" "$ROOT" >/dev/null
   names+=("${image}:${TAG}")
 done
 

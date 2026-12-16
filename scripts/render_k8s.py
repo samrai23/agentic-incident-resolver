@@ -87,20 +87,26 @@ def resolve_values(env: dict[str, str], env_file: Path = ENV_FILE) -> dict[str, 
             if values.get(k, "") in PLACEHOLDERS
         ]
 
+    # The mock ITSM always runs and always has its own generated login.
+    gen("MOCK_SERVICENOW_USER", lambda: "copilot-mock")
+    gen("MOCK_SERVICENOW_PASSWORD", lambda: secrets.token_urlsafe(18))
     if sn_mode == "mock":
-        gen("SERVICENOW_USER", lambda: "copilot-integration")
-        gen("SERVICENOW_PASSWORD", lambda: secrets.token_urlsafe(18))
-        values["MOCK_SERVICENOW_USER"] = values["SERVICENOW_USER"]
-        values["MOCK_SERVICENOW_PASSWORD"] = values["SERVICENOW_PASSWORD"]
         values["CLUSTER_SERVICENOW_URL"] = MOCK_SN_URL
     else:
-        missing += [
-            k
-            for k in ("SERVICENOW_INSTANCE_URL", "SERVICENOW_USER", "SERVICENOW_PASSWORD")
-            if values.get(k, "") in PLACEHOLDERS
-        ]
-        gen("MOCK_SERVICENOW_PASSWORD", lambda: secrets.token_urlsafe(18))
-        values["MOCK_SERVICENOW_USER"] = "mock-admin"
+        needed: tuple[str, ...] = {
+            "apikey": ("SERVICENOW_INSTANCE_URL", "SERVICENOW_API_KEY"),
+            "oauth": (
+                "SERVICENOW_INSTANCE_URL",
+                "SERVICENOW_USER",
+                "SERVICENOW_PASSWORD",
+                "SERVICENOW_CLIENT_ID",
+                "SERVICENOW_CLIENT_SECRET",
+            ),
+        }.get(
+            values.get("SERVICENOW_AUTH", ""),
+            ("SERVICENOW_INSTANCE_URL", "SERVICENOW_USER", "SERVICENOW_PASSWORD"),
+        )
+        missing += [k for k in needed if values.get(k, "") in PLACEHOLDERS]
         values["CLUSTER_SERVICENOW_URL"] = values.get("SERVICENOW_INSTANCE_URL", "")
 
     if missing:
@@ -120,8 +126,37 @@ def resolve_values(env: dict[str, str], env_file: Path = ENV_FILE) -> dict[str, 
         )
         values["CLUSTER_NR_EVENT_URL"] = f"https://{host}/v1/accounts/{acct}/events"
     values["CLUSTER_NEW_RELIC_MOCK_URL"] = MOCK_NR_URL
+    values["CLUSTER_SERVICENOW_MOCK_URL"] = MOCK_SN_URL
+    # Real credentials reach the cluster only when a real instance is configured; the
+    # observability mock opens INCs in whichever ITSM is active, with that ITSM's login.
+    real = sn_mode == "pdi"
+    for key in ("SERVICENOW_USER", "SERVICENOW_PASSWORD"):
+        values[f"CLUSTER_{key}"] = values.get(key, "") if real else ""
+        values[f"ACTIVE_{key}"] = values.get(key, "") if real else values[f"MOCK_{key}"]
+    # The mock ITSM only speaks Basic: keys and OAuth clients reach pods only for a real
+    # instance, and only the ones its auth mode uses.
+    auth = values.get("SERVICENOW_AUTH", "basic") if sn_mode == "pdi" else "basic"
+    auth = auth if auth in {"basic", "apikey", "oauth"} else "basic"
+    values["SERVICENOW_AUTH"] = auth
+    values["CLUSTER_SERVICENOW_API_KEY"] = (
+        values.get("SERVICENOW_API_KEY", "") if auth == "apikey" else ""
+    )
+    oauth = auth == "oauth"
+    values["CLUSTER_SERVICENOW_CLIENT_ID"] = values.get("SERVICENOW_CLIENT_ID", "") if oauth else ""
+    values["CLUSTER_SERVICENOW_CLIENT_SECRET"] = (
+        values.get("SERVICENOW_CLIENT_SECRET", "") if oauth else ""
+    )
     values["CLUSTER_ARGO_URL"] = CLUSTER_ARGO_URL
     values["CLUSTER_S3_ENDPOINT"] = CLUSTER_S3_ENDPOINT
+    # Pods have no git working copy: with a GitHub token they read code from GitHub,
+    # otherwise investigations run without pipeline code.
+    has_github = all(
+        values.get(k, "") not in PLACEHOLDERS
+        for k in ("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_OWNER", "GITHUB_PIPELINE_REPO")
+    )
+    values["CLUSTER_CODE_REPO_MODE"] = "github" if has_github else "local"
+    token = values.get("GITHUB_PERSONAL_ACCESS_TOKEN", "")
+    values["GITHUB_AUTH_HEADER"] = f"Bearer {token}" if has_github else ""
     values.setdefault("S3_ACCESS_KEY", "copilot")  # local-only SeaweedFS identity
     values.setdefault("S3_SECRET_KEY", "copilot-secret")
     values.setdefault("POLL_INTERVAL_S", "60")
@@ -155,7 +190,11 @@ def render_secrets(values: dict[str, str]) -> str:
             substitute(per_client, values | {"CLIENT_NS": client.namespace, "TEAM": client.team})
         )
     rendered = "\n".join(parts)
-    list(yaml.safe_load_all(rendered))  # fail here, not in kubectl, if anything is off
+    docs = list(yaml.safe_load_all(rendered))  # fail here, not in kubectl, if anything is off
+    for doc in docs:  # JSON embedded in a block scalar is not checked by the YAML parser
+        for key, text in ((doc or {}).get("stringData") or {}).items():
+            if key.endswith(".json"):
+                json.loads(text)
     return rendered
 
 

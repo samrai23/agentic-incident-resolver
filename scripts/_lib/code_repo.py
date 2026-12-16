@@ -2,15 +2,20 @@
 
 * ``local`` mode (default): a git repo at data/pipeline-monorepo, initialised from
   sample-pipelines/ with tag ``healthy``. No network, nothing leaves the machine.
-* ``github`` mode: a clone of ``GITHUB_OWNER/GITHUB_PIPELINE_REPO``. Pushing always
-  needs explicit confirmation (``confirm_push=True``), and only ever adds commits on
-  ``main`` (bad deploy / revert); history is never rewritten.
+* ``github`` mode: a clone of branch ``GITHUB_PIPELINE_BRANCH`` of
+  ``GITHUB_OWNER/GITHUB_PIPELINE_REPO``. When the pipelines share a repository with other
+  code they live on a dedicated branch (e.g. ``pipelines``) so nothing here touches
+  ``main``. ``bootstrap`` creates that branch once from sample-pipelines/. Pushing always
+  needs explicit confirmation (``confirm_push=True``), only ever adds commits to that
+  branch (bad deploy / revert), and never rewrites history.
 
 The source directory sample-pipelines/ is never modified.
 """
 
 from __future__ import annotations
 
+import base64
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -34,11 +39,38 @@ class CodeRepo:
     path: Path
     mode: str = "local"
     remote_url: str | None = None
+    branch: str = "main"
+    token: str | None = None  # GitHub PAT for clone/fetch/push; passed via env, never stored
+
+    def _env(self) -> dict[str, str] | None:
+        """git config injected through GIT_CONFIG_* env vars: the token never appears in
+        a command line, a remote URL or .git/config."""
+        if self.mode != "github" or not self.token:
+            return None
+        basic = base64.b64encode(f"x-access-token:{self.token}".encode()).decode()
+        return {
+            **os.environ,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+            "GIT_CONFIG_KEY_1": "credential.helper",
+            "GIT_CONFIG_VALUE_1": "",
+        }
+
+    @property
+    def healthy_tag(self) -> str:
+        """`healthy` locally; branch-scoped on GitHub, where tags are repository-wide."""
+        return HEALTHY_TAG if self.mode == "local" else f"{self.branch}-{HEALTHY_TAG}"
 
     # ---- git helpers -----------------------------------------------------------
     def git(self, *args: str, check: bool = True) -> str:
         proc = subprocess.run(
-            ["git", "-C", str(self.path), *args], capture_output=True, text=True, check=False
+            ["git", "-C", str(self.path), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=self._env(),
         )
         if check and proc.returncode != 0:
             raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
@@ -60,11 +92,20 @@ class CodeRepo:
                 if not self.remote_url:
                     raise RuntimeError("github mode needs GITHUB_OWNER and GITHUB_PIPELINE_REPO")
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["git", "clone", self.remote_url, str(self.path)], check=True)
+                proc = subprocess.run(
+                    ["git", "clone", "--branch", self.branch, "--single-branch",
+                     self.remote_url, str(self.path)],
+                    capture_output=True, text=True, check=False, env=self._env(),
+                )  # fmt: skip
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        f"cannot clone branch {self.branch!r} of {self.remote_url}: "
+                        f"{proc.stderr.strip()} (first time: `make code-bootstrap`)"
+                    )
             self._identity()
-            self.git("fetch", "--tags", "origin")
-            self.git("checkout", "main")
-            self.git("reset", "--hard", "origin/main")
+            self.git("fetch", "--tags", "origin", self.branch)
+            self.git("checkout", self.branch)
+            self.git("reset", "--hard", f"origin/{self.branch}")
             return
         if (self.path / ".git").exists():
             return
@@ -74,7 +115,43 @@ class CodeRepo:
         self._identity()
         self.git("add", "-A")
         self.git("commit", "-m", "chore: import sample pipelines")
-        self.git("tag", "-f", HEALTHY_TAG)
+        self.git("tag", "-f", self.healthy_tag)
+
+    def bootstrap(self, confirm_push: bool = False) -> str:
+        """GitHub mode, once: create the pipelines branch from sample-pipelines/ and push it.
+
+        The branch starts as an orphan (no history shared with the rest of the repo), so
+        its log is the pipelines' deploy history only. Refuses if the branch exists.
+        """
+        if self.mode != "github" or not self.remote_url:
+            raise RuntimeError("bootstrap is for github mode (GITHUB_OWNER/GITHUB_PIPELINE_REPO)")
+        remote = subprocess.run(
+            ["git", "ls-remote", "--heads", self.remote_url, self.branch],
+            capture_output=True, text=True, check=False, env=self._env(),
+        )  # fmt: skip
+        if remote.returncode != 0:
+            raise RuntimeError(f"cannot reach {self.remote_url}: {remote.stderr.strip()}")
+        if remote.stdout.strip():
+            raise RuntimeError(f"branch {self.branch!r} already exists on {self.remote_url}")
+        if not confirm_push:
+            raise PushNotConfirmed(
+                f"refusing to create branch {self.branch!r} on GitHub without --yes-push"
+            )
+        if self.path.exists():
+            _rmtree(self.path)
+        self.path.mkdir(parents=True)
+        _copy_tree(SAMPLE_PIPELINES, self.path)
+        self.git("init", "-b", self.branch)
+        self._identity()
+        self.git("add", "-A")
+        self.git("commit", "-m", "chore: import sample pipelines")
+        self.git("tag", "-f", self.healthy_tag)
+        self.git("remote", "add", "origin", self.remote_url)
+        self.git("push", "origin", f"HEAD:refs/heads/{self.branch}")
+        self.git("push", "origin", f"refs/tags/{self.healthy_tag}")
+        self.git("fetch", "origin", self.branch)
+        self.git("branch", "--set-upstream-to", f"origin/{self.branch}")
+        return self.head()
 
     def rebuild(self) -> None:
         """Local mode only: discard the working copy and re-import sample-pipelines/."""
@@ -98,9 +175,9 @@ class CodeRepo:
     def restore_healthy(self, confirm_push: bool = False) -> str | None:
         """Add a commit restoring the tree of tag `healthy` (no history rewrite)."""
         self.ensure()
-        self.git("checkout", HEALTHY_TAG, "--", ".")
+        self.git("checkout", self.healthy_tag, "--", ".")
         # Files added after `healthy` must go too.
-        added = self.git("diff", "--name-only", "--diff-filter=A", HEALTHY_TAG, "HEAD")
+        added = self.git("diff", "--name-only", "--diff-filter=A", self.healthy_tag, "HEAD")
         for rel in filter(None, added.splitlines()):
             self.git("rm", "-q", "-f", "--", rel)
         self.git("add", "-A")
@@ -114,7 +191,7 @@ class CodeRepo:
     def is_healthy(self) -> bool:
         """True when HEAD's tree equals the `healthy` tag's tree."""
         proc = subprocess.run(
-            ["git", "-C", str(self.path), "diff", "--quiet", HEALTHY_TAG, "HEAD"], check=False
+            ["git", "-C", str(self.path), "diff", "--quiet", self.healthy_tag, "HEAD"], check=False
         )
         return proc.returncode == 0
 
@@ -125,7 +202,7 @@ class CodeRepo:
             raise PushNotConfirmed(
                 "refusing to push to GitHub without confirmation (re-run with --yes-push)"
             )
-        self.git("push", "origin", "main")
+        self.git("push", "origin", f"HEAD:refs/heads/{self.branch}")
 
 
 def repo_from_env(env: dict[str, str]) -> CodeRepo:
@@ -133,8 +210,15 @@ def repo_from_env(env: dict[str, str]) -> CodeRepo:
     if mode == "github":
         owner = env.get("GITHUB_OWNER", "")
         name = env.get("GITHUB_PIPELINE_REPO", "pipeline-monorepo")
+        branch = env.get("GITHUB_PIPELINE_BRANCH", "") or "main"
         url = f"https://github.com/{owner}/{name}.git" if owner else None
-        return CodeRepo(path=DATA / "pipeline-monorepo-github", mode="github", remote_url=url)
+        return CodeRepo(
+            path=DATA / "pipeline-monorepo-github",
+            mode="github",
+            remote_url=url,
+            branch=branch,
+            token=env.get("GITHUB_PERSONAL_ACCESS_TOKEN") or None,
+        )
     return CodeRepo(path=LOCAL_CODE_REPO, mode="local")
 
 
@@ -174,9 +258,14 @@ def _cli(argv: list[str] | None = None) -> int:
     from _lib.envfile import load_env
 
     ap = argparse.ArgumentParser(prog="code_repo")
-    ap.add_argument("command", choices=["ensure", "rebuild", "status"])
+    ap.add_argument("command", choices=["ensure", "rebuild", "status", "bootstrap"])
+    ap.add_argument("--yes-push", action="store_true", help="allow pushing to GitHub")
     args = ap.parse_args(argv)
     repo = repo_from_env(load_env())
+    if args.command == "bootstrap":
+        sha = repo.bootstrap(confirm_push=args.yes_push)
+        print(f"created {repo.branch} at {sha[:7]} on {repo.remote_url} (tag {repo.healthy_tag})")
+        return 0
     if args.command == "rebuild":
         repo.rebuild()
     else:

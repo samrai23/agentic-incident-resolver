@@ -24,7 +24,7 @@ PLATFORM="${PLATFORM:-kind}"   # kind (local) | gke (scripts/deploy_to_gke.sh se
 kapply() {
   local file="$1"; shift
   if [[ -n "${IMAGE_REGISTRY:-}" ]]; then
-    sed -E "s#image: (aiops-pipeline|mocks|pipelines):dev#image: ${IMAGE_REGISTRY}/\1:${IMAGE_TAG:-dev}#" "$file" \
+    sed -E "s#image: (aiops-pipeline|aiops-holmes|mocks|pipelines):dev#image: ${IMAGE_REGISTRY}/\1:${IMAGE_TAG:-dev}#" "$file" \
       | k "$@" apply -f -
   else
     k "$@" apply -f "$file"
@@ -103,7 +103,8 @@ section_images() {
   fi
   if [[ "${SKIP_BUILD:-0}" == "1" ]]; then
     log "SKIP_BUILD=1: not rebuilding images"
-    kind load docker-image pipelines:dev mocks:dev aiops-pipeline:dev --name "$CLUSTER_NAME" >/dev/null
+    kind load docker-image pipelines:dev mocks:dev aiops-pipeline:dev aiops-holmes:dev \
+      --name "$CLUSTER_NAME" >/dev/null
   else
     bash "$ROOT/scripts/build_push_images.sh"
   fi
@@ -172,9 +173,9 @@ section_aiops() {
 section_mocks() {
   log "mock observability (New Relic-compatible) + mock ITSM (ServiceNow-compatible)"
   kapply "$ROOT/k8s/mocks.yaml" >/dev/null
-  if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
-    k -n monitoring rollout restart deployment/mock-servicenow deployment/mock-newrelic >/dev/null
-  fi
+  # Always restart: the mocks read their credentials from Secrets via envFrom, which is
+  # fixed at pod start, so a re-rendered Secret (or a new image) needs a new pod.
+  k -n monitoring rollout restart deployment/mock-servicenow deployment/mock-newrelic >/dev/null
   k -n monitoring rollout status deployment/mock-servicenow --timeout=180s
   k -n monitoring rollout status deployment/mock-newrelic --timeout=180s
 }
@@ -230,16 +231,18 @@ section_events() {
 
 # ---------------------------------------------------------------- phase 3: MCP servers
 section_mcp() {
-  log "MCP servers (argo-workflows, archived logs, data quality, incident history, kubernetes) + MCP Inspector"
+  log "MCP servers (argo-workflows, archived logs, data quality, incident history, kubernetes, github) + MCP Inspector"
+  # The Inspector's server list became a Secret (phase 5: the GitHub entry has a token).
+  k -n aiops delete configmap mcp-inspector-servers --ignore-not-found >/dev/null
   kapply "$ROOT/k8s/mcp-servers.yaml" >/dev/null
-  if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
-    k -n aiops rollout restart deployment/argo-workflows-mcp deployment/log-mcp \
-      deployment/data-quality-mcp deployment/historical-inc-mcp >/dev/null
-  fi
+  # Always restart: with SKIP_BUILD=1 a freshly loaded :dev image is otherwise not picked up.
+  k -n aiops rollout restart deployment/argo-workflows-mcp deployment/log-mcp \
+    deployment/data-quality-mcp deployment/historical-inc-mcp >/dev/null
   # The Inspector reads its server list at start.
   k -n aiops rollout restart deployment/mcp-inspector >/dev/null
   local d
-  for d in argo-workflows-mcp log-mcp data-quality-mcp historical-inc-mcp kubernetes-mcp-server mcp-inspector; do
+  for d in argo-workflows-mcp log-mcp data-quality-mcp historical-inc-mcp kubernetes-mcp-server \
+    github-mcp mcp-inspector; do
     k -n aiops rollout status "deployment/$d" --timeout=300s
   done
 }
@@ -250,13 +253,19 @@ section_kb() {
   kapply "$ROOT/argo/kb-refresh.yaml" >/dev/null
 }
 
+# ---------------------------------------------------------------- phase 5: investigation
+section_investigation() {
+  log "LLM state volume (shared request budget) for the investigation steps"
+  kapply "$ROOT/k8s/llm-state.yaml" >/dev/null
+}
+
 summary() {
   cat <<TXT
 
-$(log "platform is up (phases 1-4)")
+$(log "platform is up (phases 1-5)")
   Argo UI/API        : https://localhost:2746   (self-signed TLS; Event Flow page shows the trigger)
   Mock observability : http://localhost:9000    (issues, webhook deliveries, events)
-  Mock ITSM          : http://localhost:9100    (user/password: SERVICENOW_USER / _PASSWORD in .env)
+  Mock ITSM          : http://localhost:9100    (user/password: MOCK_SERVICENOW_USER / _PASSWORD in .env)
   Webhook (EventSrc) : http://localhost:12000/nr-alert
   MCP Inspector      : make mcp-ui              (port-forward; opens with its token)
   S3 (SeaweedFS)     : http://localhost:8333    (local-only identity copilot / copilot-secret)
@@ -278,5 +287,6 @@ section_mocks
 section_events
 section_mcp
 section_kb
+section_investigation
 section_pipelines
 summary

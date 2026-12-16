@@ -35,6 +35,12 @@ def test_mode_dependent_urls() -> None:
     assert mock.nerdgraph_url == "http://localhost:9000/graphql"
     assert mock.event_api_url == "http://localhost:9000/v1/accounts/0/events"
     assert mock.servicenow_url == "http://localhost:9100"
+    # a real instance URL left in .env is ignored while the mode says mock
+    pdi_url = "https://dev00000.service-now.com"
+    stale = load_settings(env={"SERVICENOW_INSTANCE_URL": pdi_url})
+    assert stale.servicenow_url == "http://localhost:9100"
+    pdi = load_settings(env={"SERVICENOW_MODE": "pdi", "SERVICENOW_INSTANCE_URL": pdi_url + "/"})
+    assert pdi.servicenow_url == pdi_url
     eu = load_settings(
         env={"NEW_RELIC_MODE": "real", "NEW_RELIC_REGION": "EU", "NEW_RELIC_ACCOUNT_ID": "42"}
     )

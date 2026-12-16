@@ -119,9 +119,10 @@ class Collector:
             error_lines=ex.error_lines,
             warn_lines=ex.warn_lines,
             stack_files=ex.stack_files,
+            stack_frames=log_extractor.own_frames(ex),
             log_path=log_path,
             data_quality=dq_findings,
-            recent_deploys=[],  # phase 5: deploy correlation (GitHub)
+            recent_deploys=[],  # filled by deploy correlation (pipeline.evidence.deploys)
         )
 
     # ------------------------------------------------------------------ steps

@@ -45,7 +45,7 @@ def seed_mock(
     created = skipped = 0
     with httpx.Client(
         base_url=s.servicenow_url,
-        auth=(s.servicenow_user, s.servicenow_password.get_secret_value()),
+        auth=s.servicenow_login,
         timeout=60,
         transport=transport,
     ) as http:

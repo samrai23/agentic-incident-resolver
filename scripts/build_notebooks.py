@@ -195,9 +195,11 @@ print("signature :", python_signature(ex))""",
     "run_local": [
         (
             "md",
-            "# Run the incident pipeline locally\n\nThe four online steps chained in-process "
+            "# Run the incident pipeline locally\n\nThe pipeline steps chained in-process "
             "(`pipeline.aiops_pipeline`), writing the same artifacts the Argo steps hand over. "
-            "Offline, fetch-context reads the captured failure instead of the cluster.",
+            "Offline, fetch-context reads the captured failure and the run stops there: retrieval "
+            "needs the knowledge base in S3 and the investigation needs the LLM. With "
+            "`OFFLINE = False` all the steps run.",
         ),
         ("code", PARAMS),
         ("code", SETUP),
@@ -221,7 +223,8 @@ if OFFLINE:
 
     step1_fetch_context.build_collector = lambda _settings: collector(WORKFLOW, offline=True)
 out = Path(tempfile.mkdtemp(prefix="aiops-local-"))
-done = aiops_pipeline.run(json.dumps(payload), run_id="aiops-pipeline-notebook", out_dir=out, no_servicenow=OFFLINE)
+done = aiops_pipeline.run(json.dumps(payload), run_id="aiops-pipeline-notebook", out_dir=out, no_servicenow=OFFLINE,
+    until="fetch-context" if OFFLINE else "merge-fanout")
 {k: v.name for k, v in done.items()}""",
         ),
         (
