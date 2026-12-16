@@ -17,6 +17,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from pipeline.models import StackFrame
+
 TRACEBACK_START = "Traceback (most recent call last):"
 CODE_ROOT = "/code/"
 MAX_WARN = 5
@@ -89,6 +91,18 @@ class LogExtract(BaseModel):
                 if rel not in seen:
                     seen.append(rel)
         return seen
+
+
+def own_frames(ex: LogExtract) -> list[StackFrame]:
+    """Frames of our code (under /code/) in the last traceback, outermost first."""
+    tb = ex.last_traceback
+    if tb is None:
+        return []
+    return [
+        StackFrame(file=f.file[len(CODE_ROOT) :], line=f.line, func=f.func)
+        for f in tb.frames
+        if f.file.startswith(CODE_ROOT) and f.line > 0
+    ]
 
 
 def strip_timestamp(line: str) -> str:

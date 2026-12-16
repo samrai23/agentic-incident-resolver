@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 from datetime import date
 from pathlib import Path
 
@@ -38,6 +39,31 @@ def _isolated_settings(request, monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+# Ports the kind cluster publishes on localhost (k8s/kind-cluster.yaml).
+CLUSTER_PORTS = frozenset({2746, 8333, 9000, 9100, 12000, 16443})
+
+
+class NetworkBlocked(AssertionError):
+    """Not an OSError on purpose: the code under test must not swallow it as "unavailable"."""
+
+
+@pytest.fixture(autouse=True)
+def _no_live_services(request, monkeypatch: pytest.MonkeyPatch):
+    """Unit tests may use throwaway loopback servers, never the internet or the cluster."""
+    if request.node.get_closest_marker("cluster"):
+        return
+    real_connect = socket.socket.connect
+
+    def connect(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6):
+            host, port = address[0], address[1]
+            if host not in ("127.0.0.1", "::1", "localhost") or port in CLUSTER_PORTS:
+                raise NetworkBlocked(f"unit test tried to reach {host}:{port}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
 
 
 @pytest.fixture

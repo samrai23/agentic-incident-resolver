@@ -5,7 +5,9 @@ JSON artifacts, written to `data/runs/<run_id>/`:
 
     parse-inc      -> incident.json
     fetch-context  -> workflow_failure.json
-    investigate    -> rca.json
+    rag-retrieve   -> retrieval.json
+    score-route    -> route.json         (picks one_shot or novel)
+    gemini-rca     -> rca.json           (one_shot)   | holmes-rca -> rca.json (novel)
     merge-fanout   -> actions.json
 
 Talks to whatever `.env` points at (the kind cluster's Argo on :2746 and S3 on :8333 for
@@ -27,15 +29,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.logging_setup import configure_logging
-from pipeline.steps import investigate, step0_parse_inc, step1_fetch_context, step5_merge_fanout
+from pipeline.steps import (
+    step0_parse_inc,
+    step1_fetch_context,
+    step2_rag_retrieve,
+    step3_score_route,
+    step4a_gemini,
+    step4b_holmes,
+    step5_merge_fanout,
+)
 
 log = logging.getLogger("pipeline.aiops_pipeline")
 
 ROOT = Path(__file__).resolve().parents[1]
-STEPS = ("parse-inc", "fetch-context", "investigate", "merge-fanout")
+STEPS = ("parse-inc", "fetch-context", "rag-retrieve", "score-route", "investigate", "merge-fanout")
 ARTIFACTS = {
     "parse-inc": "incident.json",
     "fetch-context": "workflow_failure.json",
+    "rag-retrieve": "retrieval.json",
+    "score-route": "route.json",
     "investigate": "rca.json",
     "merge-fanout": "actions.json",
 }
@@ -74,6 +86,15 @@ def run(
     paths = {s: out / ARTIFACTS[s] for s in STEPS}
     rid = ["--run-id", run_id]
 
+    path_file = out / "route.path"
+
+    def investigate_main(argv: list[str]) -> int:
+        """The branch Argo takes with `when`: one-shot or novel, from step 3's output."""
+        chosen = path_file.read_text(encoding="utf-8").strip()
+        step = step4a_gemini if chosen == "one_shot" else step4b_holmes
+        log.info("investigation path", extra={"path": chosen, "step": step.__name__})
+        return step.main(argv)
+
     calls: list[tuple[str, Callable[[list[str]], int], list[str]]] = [
         (
             "parse-inc",
@@ -87,9 +108,27 @@ def run(
             [*rid, "--incident", str(paths["parse-inc"]), "--out", str(paths["fetch-context"])],
         ),
         (
+            "rag-retrieve",
+            step2_rag_retrieve.main,
+            [*rid, "--context", str(paths["fetch-context"]), "--out", str(paths["rag-retrieve"])],
+        ),
+        (
+            "score-route",
+            step3_score_route.main,
+            [
+                *rid,
+                "--retrieval",
+                str(paths["rag-retrieve"]),
+                "--out",
+                str(paths["score-route"]),
+                "--path-out",
+                str(path_file),
+            ],
+        ),
+        (
             "investigate",
-            investigate.main,
-            [*rid, "--context", str(paths["fetch-context"]), "--out", str(paths["investigate"])],
+            investigate_main,
+            [*rid, "--route", str(paths["score-route"]), "--out", str(paths["investigate"])],
         ),
         (
             "merge-fanout",

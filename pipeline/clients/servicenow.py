@@ -24,6 +24,7 @@ from typing import Protocol
 import httpx
 
 from pipeline.clients._http import RetryPolicy, UpstreamError, send_with_retries
+from pipeline.clients.servicenow_auth import ServiceNowOAuth
 from pipeline.models import SNIncident, SNIncidentCreate, SNJournalEntry
 from pipeline.settings import Settings
 
@@ -68,25 +69,41 @@ class HttpServiceNowClient:
         timeout_s: float = 15.0,
         policy: RetryPolicy = RetryPolicy(),
         transport: httpx.BaseTransport | None = None,
+        api_key: str | None = None,
+        auth: httpx.Auth | None = None,
     ) -> None:
         if not base_url:
             raise ValueError("ServiceNow base URL is empty")
         self.base_url = base_url.rstrip("/")
         self.policy = policy
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        if api_key:  # API key auth replaces Basic: no password on the wire
+            headers["x-sn-apikey"] = api_key
         self._http = httpx.Client(
             base_url=self.base_url,
-            auth=(user, password),
+            auth=auth or (None if api_key else (user, password)),
             timeout=timeout_s,
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            headers=headers,
             transport=transport,
         )
 
     @classmethod
     def from_settings(cls, s: Settings, **kw) -> HttpServiceNowClient:
         s.require("servicenow client", "servicenow")
-        return cls(
-            s.servicenow_url, s.servicenow_user, s.servicenow_password.get_secret_value(), **kw
-        )
+        if s.servicenow_mode == "pdi" and s.servicenow_auth == "apikey":
+            kw.setdefault("api_key", s.servicenow_api_key.get_secret_value())
+        if s.servicenow_mode == "pdi" and s.servicenow_auth == "oauth":
+            kw.setdefault(
+                "auth",
+                ServiceNowOAuth(
+                    s.servicenow_url,
+                    s.servicenow_client_id,
+                    s.servicenow_client_secret.get_secret_value(),
+                    *s.servicenow_login,
+                ),
+            )
+        user, password = s.servicenow_login
+        return cls(s.servicenow_url, user, password, **kw)
 
     def close(self) -> None:
         self._http.close()

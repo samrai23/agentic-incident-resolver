@@ -44,6 +44,7 @@ from mocks._common import FaultConfig, FaultInjector, esc, instrument, metrics_r
 from mocks.newrelic_mock.outbox import SINGLE_TRY, OutboxWorker, WebhookConfig
 from mocks.newrelic_mock.store import ObservabilityStore, now_ms
 from pipeline.clients.servicenow import HttpServiceNowClient, ServiceNowClient
+from pipeline.clients.servicenow_auth import ServiceNowOAuth
 from pipeline.logging_setup import configure_logging
 
 log = logging.getLogger("mocks.newrelic")
@@ -155,6 +156,16 @@ def create_app(
             env.get("SERVICENOW_PASSWORD", ""),
             policy=SINGLE_TRY,
             timeout_s=10,
+            api_key=env.get("SERVICENOW_API_KEY") or None,
+            auth=ServiceNowOAuth(
+                url,
+                env.get("SERVICENOW_CLIENT_ID", ""),
+                env.get("SERVICENOW_CLIENT_SECRET", ""),
+                env.get("SERVICENOW_USER", ""),
+                env.get("SERVICENOW_PASSWORD", ""),
+            )
+            if env.get("SERVICENOW_AUTH") == "oauth"
+            else None,
         )
 
     domain = CollectorRegistry()

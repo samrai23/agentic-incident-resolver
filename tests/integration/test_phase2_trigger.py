@@ -4,7 +4,7 @@ A real broken pipeline must produce, with no human involved:
   pipeline exit handler -> ArgoWorkflowFailure event -> mock observability issue (ACTIVATED)
   -> ITSM incident (INC) -> webhook -> Argo Events Sensor
   -> exactly ONE aiops-incident-pipeline workflow
-  (within 60 s of the issue), whose three stub steps succeed and pass artifacts along.
+  (within 60 s of the issue), whose steps succeed and pass their artifacts along.
 Then: duplicates and forged webhooks start nothing, and the poller covers a lost webhook.
 Takes ~6-8 minutes.
 """

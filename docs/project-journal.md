@@ -299,3 +299,131 @@ historical and live evidence comparable (one code path)? How do you hot-swap an 
 safely (manifest last, build ids, keep-old-on-failure, model guard)? Why exact FAISS search
 at this scale? Why only human-resolved incidents enter the KB (feedback without
 self-poisoning)?
+
+## Phase 5: routed investigation (one-shot, HolmesGPT, ReAct)
+
+**Built.**
+
+```
+workflow_failure.json (+ deploy correlation: commits since the pipeline's last successful run)
+  └─ rag-retrieve ─▶ retrieval.json   top-k similar incidents (hybrid index) + the failing code
+  │                                    (innermost traceback frame ±60 lines, `pipelines` branch,
+  │                                    read through the GitHub MCP server)
+      └─ score-route ─▶ route.json + output parameter `path`
+          │   deploy touched the traceback → novel · OOM + resource_limits hit → one-shot
+          │   cosine ≥ 0.75 and same step → one-shot · else → novel
+          └─ investigate (steps template; the branch not taken shows as Skipped)
+              ├─ gemini-rca   one structured call (LiteLLM → Gemini), evidence + code + top-3
+              └─ holmes-rca   HolmesGPT (own venv, 48 built-ins off) over argo / logs / dq /
+                              history / kubernetes MCP + `pipeline_code` (in-process, loopback)
+                              └─ fallback: LangGraph ReAct over the same tools
+                              └─ one "normalise" call → RCADraft
+              └─ merger ─▶ rca.json  (step + INC from evidence, ref allow-list, confidence caps,
+                                      code_change validated with ast)
+```
+
+- `pipeline/llm/`: `LiteLLMGateway` (retries honouring `retryDelay`, daily-quota 429 →
+  `BudgetExhausted`, one repair round trip, strong → default model fallback), the SQLite
+  `BudgetGuard` on the `llm-state` PVC, a disk cache for evaluation reruns, fakes.
+- `pipeline/code/`: `CodeHost` (GitHub MCP, local git, fake), `locate_code`,
+  `PipelineCodeTools` (fixed repo and branch, path guard).
+- `pipeline/investigation/`: prompts, router, merger, one-shot, Holmes runner, toolbox
+  (our own MCP → LangChain adapter), ReAct agent, novel path, service, `local_mcp`.
+- `mcp_servers/pipeline_code_mcp`; the official `github-mcp-server` v2.3.0 in the cluster
+  (`--read-only --toolsets=repos`); MCP Inspector's server list became a Secret (it holds
+  the GitHub token).
+- The pipeline code now lives on an orphan `pipelines` branch of this repository
+  (`make code-bootstrap`); `bad_deploy` is a real commit there and `reset` reverts it.
+- Make targets: `mcp-forward`, `code-bootstrap`, `holmes-venv`, `holmes-toolsets`,
+  `investigate`, `verify-phase5`.
+
+**Acceptance.** 398 unit tests (gateway with a fake clock and transport; router, merger and
+prompts, including the leak test over every prompt, scenario and evidence source; both
+paths for all seven scenarios with a fake LLM, in-process MCP servers and a fake code host;
+Holmes → ReAct fallback; caps; budget exhaustion; the Holmes CLI runner's arguments,
+environment and config; toolbox guardrails; the `pipeline_code` server; loopback serving).
+`make verify-phase5` 9/9 on kind, 2026-12-16, 22 min 38 s, real Gemini
+(`gemini-3.5-flash-lite`):
+- Argo's server-side lint passes for both templates;
+- six scenarios routed one-shot (top-hit cosine 0.864–0.978; `oom` through the OOM rule).
+  Each needed one diagnosis; Gemini was overloaded, so five of the six also needed retries
+  (`missing_dates` succeeded on its seventh attempt);
+- `bad_deploy` routed novel because its commit touched the failing file. HolmesGPT read the
+  workflow summary and the commit, and its diagnosis named the commit and the renamed
+  column (two investigation calls, one normalising call);
+- every diagnosis names the failed step from the evidence and cites only shown evidence.
+  Observations, not metrics: the model said `data_issue` for `oom` (the scenario does
+  inflate the data; the history calls it `resource_limits`) and reported 0.95–1.0
+  confidence throughout. Phase 7 measures accuracy and calibration properly.
+- It took three runs that day to get there: 7/9 (problem 12, and a test limit that ignored
+  retries), then a run stopped after a provider outage (problem 13), then 9/9;
+- regressions: phase 2 3/3 and phase 4 4/4 on 2026-12-16. Phase 1 (8/8) and phase 3 (13/13)
+  passed earlier in the phase, before the last credential and retry changes.
+
+**Problems worth telling.**
+
+1. **HolmesGPT's dependencies clash with ours.** It pins `mcp==1.30` and an older
+   LiteLLM; our servers use `mcp` 2.x. Holmes runs as a CLI from its own virtualenv
+   (its own image layer in the cluster), configured per run, with no kubeconfig, an empty
+   HOME and no other providers' keys.
+2. **"Only our tools" has to be enforced, not assumed.** Holmes enables 48 built-in
+   toolsets by default, including bash and internet. The config disables every one by
+   name (the static list plus what the installed version reports), and `make
+   holmes-toolsets` shows it in Holmes's own output: 48 disabled, our servers enabled.
+3. **Code access without leaking the repository.** The GitHub MCP server's tools take
+   `owner` and `repo`, so the model would have to be told both. The copilot wraps it in
+   three tools bound to one repo and branch, for ReAct directly and for Holmes as an MCP
+   server served on 127.0.0.1 inside the step. The first live run showed why this matters:
+   Holmes, without code tools, answered from the prompt in one call.
+4. **A valid-looking template Argo rejects.** `fromExpression` on a step's input artifact
+   passes YAML and `kubectl apply`, and fails at submission. The branch moved into a
+   nested steps template whose output artifact picks the branch that ran. A cluster test
+   now lints every template through the Argo server's API.
+5. **The copilot was right and the test was wrong.** The first `zero_baseline` run went
+   to the novel path: the code had been published to the new branch after the last
+   successful run, so the copilot saw a deploy touching the failing file. That is the
+   behaviour you want on call. The acceptance test now does what a real deploy does:
+   proves the new code healthy with a successful run before the next incident.
+6. **Pods keep the credentials they started with.** After re-rendering Secrets, the
+   mocks still checked the old license key (`envFrom` is read at pod start), and every
+   failure event was refused with 403. Setup now always restarts the pods that read
+   rendered Secrets; the same applied to the MCP servers and new `:dev` images.
+7. **A shared free tier.** Several pods and Holmes share one key. A SQLite budget guard
+   on a volume, locked with `BEGIN IMMEDIATE`, counts every request (retries too); Holmes's
+   worst case is booked before it starts. Out of budget, the run still ends with an
+   evidence-only RCA flagged for a human. With no failed node at all, no call is made.
+8. **Step 4b would have crashed without a key.** `reserve` existed only on the real
+   gateway; an unconfigured one raised `AttributeError`. Found by chaining the steps in a
+   unit test with fakes; `reserve` is now part of the gateway protocol.
+9. **A "mock" run that called the real instance.** Once the real ServiceNow URL was in
+   `.env`, regressions in mock mode still used it. The mode now decides the host, and the
+   mock has its own generated login (ADR-29).
+10. **A correct password and a 401.** ServiceNow's Table API refused Basic auth for a login
+    that worked in the browser. Resetting passwords was the wrong lead; the instance's API
+    access policies were the place to look. The client gained API-key and OAuth modes, and
+    the OAuth client now reads and writes incidents on the real instance.
+11. **A unit test wrote to a live ServiceNow.** A step 0 test failed only in the full suite, with
+    an INC number it should not have known. An earlier test imports LiteLLM, which loads
+    the repository's `.env` into the process; from then on step 0 was configured for the
+    real instance, and it created one synthetic incident there. The isolation fixture only
+    covered our own settings loader. Fixed at the source (`LITELLM_MODE`), and a socket
+    guard now fails any unit test that leaves the machine or touches the cluster (ADR-30).
+    The same review showed the Holmes process inheriting credentials it never uses; it no
+    longer does.
+12. **A confident answer nobody checked.** In the second acceptance run HolmesGPT named the
+    right commit in one call, with 0.99 confidence and no tool use. The prompt already told
+    it to verify. The rule moved into code: no tool result means the ReAct agent checks
+    with the remaining calls, and if it doesn't either, confidence is capped and a human is
+    asked (ADR-31).
+13. **The model provider had a bad minute.** On 2026-12-16 Gemini returned 503 "high
+    demand" in several acceptance runs. Short spikes were absorbed by retries. One lasted
+    longer than the retry window (five attempts, about 1.5 minutes), and that run degraded
+    as designed: evidence attached, no guess, flagged for a human. The window is now seven
+    attempts over about two minutes of waiting, and the incident text says "did not answer
+    after N attempts" instead of carrying the provider's raw error.
+
+**Interview angles.** Why route at all (cost, latency, determinism for known patterns)? Why
+can a deploy override a 0.96 similarity? How do you keep an agent read-only (annotation
+filter, read-only servers, no kubeconfig, disabled built-ins, path guard, fixed repo)? How
+do you share a rate limit between processes you don't control? Why does the merger, not
+the model, decide the failed step? Why is a capped investigation still useful?

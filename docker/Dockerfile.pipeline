@@ -1,6 +1,6 @@
 # aiops-pipeline image (v3 docker/Dockerfile.pipeline): the online pipeline steps, the
-# poller, (phase 3+) the custom MCP servers and (phase 4) the kb-refresh stages.
-# HolmesGPT joins in phase 5.
+# poller, (phase 3+) the custom MCP servers, (phase 4) the kb-refresh stages and (phase 5)
+# the investigation steps. HolmesGPT is layered on top in docker/Dockerfile.holmes.
 # Layout: /app/pipeline (package), /app/mcp_servers, /app/config (config.yaml, logging.yaml).
 FROM python:3.11-slim
 

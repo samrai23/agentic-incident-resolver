@@ -125,9 +125,7 @@ class TableApiExporter:
 def exporter_from_settings(s: Settings) -> Exporter:
     s.require("kb export", "servicenow")
     if s.servicenow_mode == "mock":
-        return MockExporter(
-            s.servicenow_url, s.servicenow_user, s.servicenow_password.get_secret_value()
-        )
+        return MockExporter(s.servicenow_url, *s.servicenow_login)
     return TableApiExporter(HttpServiceNowClient.from_settings(s, timeout_s=60.0))
 
 

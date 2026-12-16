@@ -64,7 +64,9 @@ def add_healthz(server: MCPServer, name: str) -> None:
 def transport_security(service_host: str, port: int) -> TransportSecuritySettings:
     hosts = ["localhost", "127.0.0.1", service_host]
     hosts += [h.strip() for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
-    allowed = sorted({f"{h}:{port}" for h in hosts} | set(hosts))
+    # Loopback on any port: `kubectl port-forward` and local runs use other local ports.
+    # DNS rebinding needs an attacker-controlled name, so loopback stays safe.
+    allowed = sorted({f"{h}:{port}" for h in hosts} | set(hosts) | {"localhost:*", "127.0.0.1:*"})
     origins = [o.strip() for o in os.getenv("MCP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
     origins += ["http://localhost:6274", "http://127.0.0.1:6274"]  # MCP Inspector
     return TransportSecuritySettings(

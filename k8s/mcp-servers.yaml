@@ -389,26 +389,66 @@ spec:
   ports:
     - { name: mcp, port: 8080, targetPort: 8080 }
 ---
+# -------------------------------------------------------------------------- GitHub MCP
+# The official GitHub MCP server (HTTP mode), read-only and limited to the `repos` toolset:
+# file contents, commits, branches. Clients authenticate per request with
+# `Authorization: Bearer <PAT>`; the server itself holds no token. Write tools (branch,
+# file, PR, issue) are not exposed here; phase 6 adds a separately gated writer.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-mcp
+  namespace: aiops
+  labels: { app: github-mcp, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: github-mcp }
+  template:
+    metadata:
+      labels: { app: github-mcp }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: ghcr.io/github/github-mcp-server:v2.3.0
+          imagePullPolicy: IfNotPresent
+          args: ["http", "--port", "8082", "--read-only", "--toolsets=repos"]
+          ports:
+            - { name: mcp, containerPort: 8082 }
+          readinessProbe:
+            tcpSocket: { port: 8082 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 8082 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: github-mcp
+  namespace: aiops
+spec:
+  selector: { app: github-mcp }
+  ports:
+    - { name: mcp, port: 8082, targetPort: 8082 }
+---
 # -------------------------------------------------------------------------- MCP Inspector
 # Web UI to browse each server's tools, call them and see the JSON live. `--config` is the
 # Inspector's read-only server list (v2), so the four servers are there on first load.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: mcp-inspector-servers
-  namespace: aiops
-data:
-  mcp.json: |
-    {
-      "mcpServers": {
-        "argo-workflows": { "type": "streamable-http", "url": "http://argo-workflows-mcp:8001/mcp" },
-        "archived-logs":  { "type": "streamable-http", "url": "http://log-mcp:8002/mcp" },
-        "data-quality":   { "type": "streamable-http", "url": "http://data-quality-mcp:8003/mcp" },
-        "incident-history": { "type": "streamable-http", "url": "http://historical-inc-mcp:8004/mcp" },
-        "kubernetes":     { "type": "streamable-http", "url": "http://kubernetes-mcp-server:8080/mcp" }
-      }
-    }
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -457,7 +497,9 @@ spec:
             limits: { memory: 512Mi }
       volumes:
         - name: servers
-          configMap: { name: mcp-inspector-servers }
+          # Rendered from .env by scripts/render_k8s.py (k8s/secrets-template.yaml): the
+          # GitHub entry carries the PAT as a header, so the list is a Secret.
+          secret: { secretName: mcp-inspector-servers }
 ---
 apiVersion: v1
 kind: Service

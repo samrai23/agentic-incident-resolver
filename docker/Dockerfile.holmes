@@ -1,0 +1,19 @@
+# aiops-holmes image: the aiops-pipeline image plus HolmesGPT, used only by the
+# `holmes-rca` step (step4b) of the triage workflow.
+#
+# HolmesGPT pins mcp==1.30 and an older litellm, incompatible with this project's mcp 2.x,
+# so it gets its own virtualenv and runs as a CLI (`holmes ask`). The step renders a config
+# that disables every built-in Holmes toolset (bash, internet, kubectl, ...) and enables
+# only our read-only MCP servers (pipeline/investigation/holmes.py).
+ARG BASE=aiops-pipeline:dev
+FROM ${BASE}
+
+ARG HOLMES_VERSION=0.49.0
+USER root
+RUN python -m venv /opt/holmes \
+ && /opt/holmes/bin/pip install --no-cache-dir "holmesgpt==${HOLMES_VERSION}" \
+ && /opt/holmes/bin/python -c "from holmes.plugins.toolsets import load_builtin_toolsets; print(len(load_builtin_toolsets(None, None)), 'built-in toolsets')" \
+ && chmod -R a+rX /opt/holmes
+ENV HOLMES_BIN=/opt/holmes/bin/holmes \
+    ENABLE_TELEMETRY=false
+USER 10001

@@ -1,0 +1,15 @@
+# Shared state of the LLM steps (gemini-rca, holmes-rca): the request-budget SQLite file
+# and the optional response cache. One volume, so every investigation draws from the same
+# daily/minute budget. kind's local-path volumes live on the single node, so every pod
+# can mount this ReadWriteOnce claim. (A multi-node cluster would use Redis or a database.)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llm-state
+  namespace: aiops
+  labels: { app.kubernetes.io/part-of: incident-copilot }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests: { storage: 256Mi }

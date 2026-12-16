@@ -24,7 +24,8 @@ SCENARIO  ?=
         sync-code seed scenarios inject run reset verify-phase1 clean \
         itsm-seed poller-on poller-off poller-once webhook-on webhook-off urls tunnel \
         setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver \
-        history-logs kb-refresh kb-local verify-phase4
+        history-logs kb-refresh kb-local verify-phase4 \
+        mcp-forward code-bootstrap holmes-venv holmes-toolsets investigate verify-phase5
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -78,16 +79,16 @@ seed: $(VENV_PY) ## Seed healthy marts into s3://marts (NOW=YYYY-MM-DD optional)
 scenarios: $(VENV_PY) ## List failure scenarios
 	@$(PY) scripts/inject_fault.py --list
 
-inject: $(VENV_PY) ## Inject a scenario: make inject SCENARIO=missing_dates [RUN=1]
-	@test -n "$(SCENARIO)" || { echo "usage: make inject SCENARIO=<name> [RUN=1]"; exit 2; }
-	$(PY) scripts/inject_fault.py $(SCENARIO) $(if $(CLIENT),--client $(CLIENT),) $(if $(RUN),--run --wait,)
+inject: $(VENV_PY) ## Inject a scenario: make inject SCENARIO=missing_dates [RUN=1] [YES_PUSH=1]
+	@test -n "$(SCENARIO)" || { echo "usage: make inject SCENARIO=<name> [RUN=1] [YES_PUSH=1]"; exit 2; }
+	$(PY) scripts/inject_fault.py $(SCENARIO) $(if $(CLIENT),--client $(CLIENT),) $(if $(RUN),--run --wait,) $(if $(YES_PUSH),--yes-push,)
 
 run: ## Run a pipeline: make run PIPELINE=sales-forecast [CLIENT=freshmart]
 	@test -n "$(PIPELINE)" || { echo "usage: make run PIPELINE=<sales-forecast|promo-uplift> [CLIENT=..]"; exit 2; }
 	bash scripts/run_pipeline.sh $(PIPELINE) $(CLIENT) --wait
 
-reset: $(VENV_PY) ## Restore healthy marts, results-api and code
-	$(PY) scripts/reset.py
+reset: $(VENV_PY) ## Restore healthy marts, results-api and code [YES_PUSH=1]
+	$(PY) scripts/reset.py $(if $(YES_PUSH),--yes-push,)
 
 verify-phase1: $(VENV_PY) ## Phase 1 acceptance: every scenario fails at its step; reset heals
 	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase1_scenarios.py -v
@@ -117,7 +118,7 @@ webhook-on: ## Mock observability delivers webhooks again
 urls: ## Print the demo UIs
 	@echo "Argo UI (workflows, Event Flow) : https://localhost:2746"
 	@echo "Mock observability (issues)     : http://localhost:9000"
-	@echo "Mock ITSM (incidents)           : http://localhost:9100  (SERVICENOW_USER/PASSWORD in .env)"
+	@echo "Mock ITSM (incidents)           : http://localhost:9100  (MOCK_SERVICENOW_USER/PASSWORD in .env)"
 	@echo "Webhook EventSource             : http://localhost:12000/nr-alert"
 	@echo "S3 (SeaweedFS)                  : http://localhost:8333"
 	@echo "MCP Inspector (MCP tools)       : make mcp-ui  -> http://localhost:6274"
@@ -153,6 +154,27 @@ kb-local: $(VENV_PY) ## Offline knowledge refresh: data/generated -> data/kb (no
 
 verify-phase4: $(VENV_PY) ## Phase 4 acceptance: index from the PDF; incremental rerun; history hits
 	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase4_knowledge.py -v
+
+# ---------------------------------------------------------------- phase 5: investigation
+mcp-forward: ## Port-forward the MCP servers to localhost (laptop runs, HolmesGPT), Ctrl-C stops
+	bash scripts/mcp_forward.sh
+
+code-bootstrap: $(VENV_PY) ## GitHub mode: publish sample-pipelines to the pipelines branch (YES_PUSH=1)
+	$(PY) scripts/_lib/code_repo.py bootstrap $(if $(YES_PUSH),--yes-push,)
+
+holmes-venv: ## Install HolmesGPT into its own .venv-holmes (its pins clash with ours)
+	$(PYTHON) -m venv .venv-holmes
+	.venv-holmes/$(if $(filter Windows_NT,$(OS)),Scripts,bin)/python -m pip install -q holmesgpt==0.49.0
+
+holmes-toolsets: $(VENV_PY) ## HolmesGPT toolsets as the copilot configures them (make mcp-forward first)
+	PYTHONUTF8=1 $(PY) -m pipeline.investigation.holmes toolsets
+
+investigate: $(VENV_PY) ## Run the copilot on the laptop: make investigate PAYLOAD=file.json
+	@test -n "$(PAYLOAD)" || { echo "usage: make investigate PAYLOAD=<webhook json file>"; exit 2; }
+	$(PY) -m pipeline.aiops_pipeline --payload $(PAYLOAD)
+
+verify-phase5: $(VENV_PY) ## Phase 5 acceptance: every scenario -> routed, real LLM diagnosis
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase5_investigation.py -v -s
 
 clean: ## Remove generated data and caches (keeps .venv and the cluster)
 	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache

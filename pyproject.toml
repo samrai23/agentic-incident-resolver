@@ -9,7 +9,7 @@ description = "Free, local, working agentic incident-resolution platform for fai
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"  # langgraph / langchain-core 1.x
 authors = [{ name = "incident-copilot contributors" }]
 dependencies = [
   "pydantic>=2.7,<3",
@@ -31,6 +31,13 @@ dependencies = [
   "faiss-cpu==1.16.0",
   "rank-bm25==0.2.2",
   "pdfplumber>=0.11,<0.12",
+  # Investigation (phase 5). Pinned to the newest releases out >= 2 weeks (2026-12-14).
+  # HolmesGPT is NOT a dependency: it pins mcp==1.30 and an older litellm, so it lives in
+  # its own virtualenv (docker/Dockerfile.holmes, .venv-holmes locally) and runs as a CLI.
+  "litellm==1.111.1",
+  "langgraph==1.2.24",  # needs Python >= 3.11
+  "langchain-core==1.8.5",
+  "tzdata>=2024.1",  # zoneinfo data for the budget's Pacific-time quota day (slim images)
 ]
 
 [project.optional-dependencies]
@@ -58,6 +65,9 @@ addopts = "-ra"
 filterwarnings = [
   # Windows: Jupyter kernels (notebook tests) run zmq on the Proactor loop; harmless.
   "ignore:Proactor event loop does not implement add_reader:RuntimeWarning",
+  # langgraph 1.x keeps prebuilt.create_react_agent (removal planned for 2.0); its successor
+  # lives in the separate `langchain` package, which we do not need (docs/decisions.md).
+  "ignore:create_react_agent has been moved:DeprecationWarning",
 ]
 
 [tool.ruff]

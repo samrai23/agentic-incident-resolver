@@ -146,9 +146,18 @@ def test_history_server_is_deployed_and_in_the_inspector() -> None:
     c = dep["spec"]["template"]["spec"]["containers"][0]
     assert c["command"][:3] == ["python", "-m", "mcp_servers.historical_inc_mcp"]
     assert c["securityContext"]["readOnlyRootFilesystem"] is True
-    cm = next(d for d in docs if d["metadata"]["name"] == "mcp-inspector-servers")
-    servers = json.loads(cm["data"]["mcp.json"])["mcpServers"]
+    # the Inspector's server list is a Secret now: it carries the GitHub MCP bearer token
+    assert not any(d["metadata"]["name"] == "mcp-inspector-servers" for d in docs)
+    template = (ROOT / "k8s" / "secrets-template.yaml").read_text(encoding="utf-8")
+    rendered = template.replace("${GITHUB_AUTH_HEADER}", json.dumps("Bearer ghp_test"))
+    secret = next(
+        d
+        for d in yaml.safe_load_all(rendered)
+        if d and d["kind"] == "Secret" and d["metadata"]["name"] == "mcp-inspector-servers"
+    )
+    servers = json.loads(secret["stringData"]["mcp.json"])["mcpServers"]
     assert servers["incident-history"]["url"] == "http://historical-inc-mcp:8004/mcp"
+    assert servers["github"]["headers"] == {"Authorization": "Bearer ghp_test"}
 
 
 def test_image_bakes_the_embedding_model_and_runs_offline() -> None:

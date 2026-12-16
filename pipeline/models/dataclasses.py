@@ -17,6 +17,7 @@ __all__ = [
     "ArgoWorkflowFailureEvent",
     "Category",
     "CodeChange",
+    "CodeSnippet",
     "DataQualityFinding",
     "DeployChange",
     "EnrichedIncident",
@@ -33,10 +34,15 @@ __all__ = [
     "MergeFanoutOutput",
     "NewRelicIssue",
     "ParseIncOutput",
+    "RCADraft",
     "RCAResponse",
+    "RetrieveOutput",
+    "RouteDecision",
     "SNIncident",
     "SNIncidentCreate",
     "SNJournalEntry",
+    "ScoreRouteOutput",
+    "StackFrame",
     "StepName",
     "StepOutput",
     "WorkflowFailure",
@@ -110,6 +116,14 @@ class DeployChange(BaseModel):
 FailureKind = Literal["python_exception", "oom_killed", "image_pull", "timeout", "unknown"]
 
 
+class StackFrame(BaseModel):
+    """One frame of our own code (under /code/) in the failing traceback."""
+
+    file: str  # repo-relative, e.g. "sales_forecast/feature_builder.py"
+    line: int = Field(ge=1)
+    func: str
+
+
 class WorkflowFailure(BaseModel):
     """All evidence for one failed pipeline run (step1 output; the RCA input).
 
@@ -131,6 +145,7 @@ class WorkflowFailure(BaseModel):
     error_lines: list[str]
     warn_lines: list[str]
     stack_files: list[str]
+    stack_frames: list[StackFrame] = Field(default_factory=list)  # innermost last
     log_path: str | None  # s3://… of the primary node's log
     data_quality: list[DataQualityFinding]
     recent_deploys: list[DeployChange]
@@ -212,6 +227,56 @@ class CodeChange(BaseModel):
     new_content: str
 
 
+class CodeSnippet(BaseModel):
+    """Lines of pipeline source shown to the investigation (read at the deployed ref)."""
+
+    path: str  # repository path, e.g. "sales_forecast/feature_builder.py"
+    ref: str  # branch or sha the file was read at
+    blob_sha: str | None = None
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    focus_lines: list[int] = Field(default_factory=list)  # traceback lines inside the window
+    text: str  # numbered lines, "  21 | code"
+    source: Literal["github", "local", "fake"]
+
+    @property
+    def ref_id(self) -> str:
+        return f"code:{self.path}#L{self.start_line}-L{self.end_line}"
+
+
+Route = Literal["one_shot", "novel"]
+
+
+class RouteDecision(BaseModel):
+    """Which investigation path runs, and why (stored in rca.json; BUILD_SPEC 12.2)."""
+
+    path: Route
+    similarity: float  # dense cosine of the top hit; 0 with an empty knowledge base
+    threshold: float
+    top_inc: str | None
+    top_failed_step: str | None
+    top_category: str | None
+    failed_step: str
+    step_match: bool
+    override: Literal["oom_known_resource_limits", "deploy_touches_stack"] | None = None
+    reason: str
+
+
+class RCADraft(BaseModel):
+    """What the LLM must return: the structured diagnosis before the merger's guardrails."""
+
+    root_cause: str = Field(min_length=1, max_length=2000)
+    category: Category
+    failed_step: str
+    fix_steps: list[str] = Field(default_factory=list, max_length=12)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=30)
+    code_change: CodeChange | None = None
+    confidence: float = Field(ge=0, le=1)
+    risk: Literal["Low", "Medium", "High", "Critical"] | None = None
+    data_quality_impact: str | None = None
+    needs_human: bool = False
+
+
 class RCAResponse(BaseModel):
     """The normalised result of either investigation path (step4a/4b → merger)."""
 
@@ -231,6 +296,9 @@ class RCAResponse(BaseModel):
     needs_human: bool
     llm_calls: int
     tool_calls: list[str]  # MCP tools used (novel path)
+    code_read: bool = False  # some pipeline source was shown to / read by the LLM
+    budget_exhausted: bool = False
+    fallback_reason: str | None = None  # novel path: why HolmesGPT was not used
     raw_llm_output: str = ""
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -436,7 +504,9 @@ class SNIncidentCreate(BaseModel):
 
 
 # =========================================================================== triage step artifacts
-StepName = Literal["parse-inc", "fetch-context", "investigate", "merge-fanout"]
+StepName = Literal[
+    "parse-inc", "fetch-context", "rag-retrieve", "score-route", "investigate", "merge-fanout"
+]
 
 
 class StepOutput(BaseModel):
@@ -464,11 +534,32 @@ class FetchContextOutput(StepOutput):
     failure: WorkflowFailure
 
 
+class RetrieveOutput(StepOutput):
+    """step2 → retrieval.json: similar past incidents and the relevant pipeline code."""
+
+    step: Literal["rag-retrieve"] = "rag-retrieve"
+    failure: WorkflowFailure
+    similar: list[HistoricalIncident]
+    kb_build_id: str | None
+    kb_rows: int
+    query: str
+    code: list[CodeSnippet]
+
+
+class ScoreRouteOutput(StepOutput):
+    """step3 → route.json: the retrieval plus the routing decision."""
+
+    step: Literal["score-route"] = "score-route"
+    retrieval: RetrieveOutput
+    route: RouteDecision
+
+
 class InvestigateOutput(StepOutput):
-    """steps 2-4 → rca.json"""
+    """step4a / step4b → rca.json"""
 
     step: Literal["investigate"] = "investigate"
     incident: IncidentContext
+    route: RouteDecision | None = None
     rca: RCAResponse | None = None
 
 

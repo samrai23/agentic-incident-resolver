@@ -122,7 +122,31 @@ can't drift apart. Tests drive the servers through the SDK's in-memory client an
 real HTTP; the cluster test drives them through MCP Inspector's CLI.
 
 ## ADR-12: LLM budget guard and cache for the free tier; graceful degradation
-**Status:** planned (phase 5)
+**Status:** accepted (phase 5)
+
+**Context.** Gemini's free tier limits requests per minute and per day, and the day resets at
+midnight Pacific. Several triage pods (and HolmesGPT, which calls the model itself) share
+one key. A spent quota must never crash a triage run or leave an incident without a record.
+
+**Decision.**
+- Every model request goes through `LiteLLMGateway`, which first takes a slot from a
+  `BudgetGuard`: a SQLite table of request timestamps on the `llm-state` PVC, locked with
+  `BEGIN IMMEDIATE`, so concurrent pods share one count. A full minute window waits for a
+  free slot (at most 120 s); a spent day raises `BudgetExhausted`. Retries count too.
+- HolmesGPT's requests are booked up front (`reserve(N-1)`), keeping one request for the
+  normalising call.
+- Transient errors retry with the server's `retryDelay` when given, otherwise exponential
+  backoff with jitter. A 429 that names a daily quota becomes `BudgetExhausted` at once.
+- Out of budget, unconfigured, or still unparseable after one repair round: the step
+  writes an evidence-only RCA (`source_path="none"`, confidence 0, `needs_human`) and the
+  run succeeds. With no failed node at all, no request is made.
+- A disk cache keyed by model, prompt and schema exists for evaluation reruns. It is off by
+  default (`LLM_CACHE_ENABLED`), because live triage must not replay an old answer.
+
+**Consequences.** Unit tests drive the gateway with a fake clock and transport (windows,
+day reset in Pacific time, retry hints, daily 429, repair). The PVC is ReadWriteOnce, which
+is fine on single-node kind; on GKE the guard would move to a small shared store (Redis or
+Firestore) behind the same interface.
 
 ## ADR-13: AI RCAs are suggestions; only human-resolved incidents enter the KB
 **Status:** planned (phase 6)
@@ -303,6 +327,150 @@ API, and some failures (image pull, quota) never produced a step log.
 byte-identical to the history's. The generator writes `_index.json` (log write times)
 and `upload_history_logs.py` uploads in that order, spacing retries more than a second
 apart, so attempt order survives S3's one-second timestamps.
+
+## ADR-24: Score-and-route as Argo steps; the branch taken is visible in the UI
+**Status:** accepted (phase 5)
+
+**Decision.** `rag-retrieve` and `score-route` are steps of their own, and `score-route`
+writes the chosen path as an output parameter. `gemini-rca` and `holmes-rca` run in one
+parallel group with `when` conditions: Argo shows one as Succeeded and the other as Skipped.
+`merge-fanout` picks the `rca` artifact with `fromExpression`. The rules, in order:
+1. A recent deploy touched a file in the failing traceback: novel (the KB knows the error,
+   not the change).
+2. An OOM kill whose top hit is categorised `resource_limits`: one-shot.
+3. Top cosine ≥ `ROUTER_THRESHOLD` (0.75) and the same failed step: one-shot.
+4. Otherwise: novel.
+
+The decision and its reason are stored in `route.json` and copied into `rca.json`. The LLM
+steps retry once, not twice: a retry spends the budget again.
+
+## ADR-25: HolmesGPT as an isolated CLI with only our MCP servers; LangGraph ReAct fallback
+**Status:** accepted (phase 5)
+
+**Context.** HolmesGPT 0.49.0 pins `mcp==1.30` and `litellm==1.103.10`; our MCP servers
+use `mcp` 2.x. By default it enables 48 built-in toolsets, including bash, internet,
+docker and Kubernetes with the pod's kubeconfig.
+
+**Decision.**
+- Holmes lives in its own virtualenv: `/opt/holmes` in the `aiops-holmes` image, built on
+  `aiops-pipeline`, and `.venv-holmes` on a laptop (`make holmes-venv`). It runs as
+  `holmes ask --json-output-file`.
+- The generated config disables every built-in toolset by name: the static 0.49 list
+  unioned with what the installed version reports. Only our read-only MCP servers are
+  enabled. `make holmes-toolsets` shows this in Holmes's own output.
+- The subprocess gets an empty HOME, no KUBECONFIG and no other providers' keys, and
+  telemetry is off.
+- If Holmes is missing, times out, fails or answers empty, the step falls back to a
+  LangGraph ReAct agent. The agent uses the same MCP servers through our own small adapter
+  (`langchain-mcp-adapters` requires `mcp<2`), sees only tools whose annotations say
+  `readOnlyHint`, and works under a tool-call budget with truncated results.
+- Both paths end in one structured "normalise" call that turns the findings into the
+  `RCADraft` schema. `fallback_reason` records why Holmes was not used.
+- LangGraph 1.x deprecates `prebuilt.create_react_agent` in favour of the separate
+  `langchain` package's `create_agent`. We keep the prebuilt (removal is planned for 2.0)
+  rather than add a dependency.
+
+## ADR-26: Pipeline code from a `pipelines` branch, read through the GitHub MCP server
+**Status:** accepted (phase 5, user-approved 2026-12-14)
+
+**Decision.**
+- The pipeline code (from `sample-pipelines/`) is published as an orphan branch,
+  `pipelines`, of the project's own repository, tagged `pipelines-healthy`.
+  `inject_fault bad_deploy --yes-push` adds a real commit there; `reset --yes-push` reverts
+  it. The copilot never writes to `main`.
+- Pods read code through the official GitHub MCP server (`github-mcp-server` v2.3.0,
+  `--read-only --toolsets=repos`), which receives the token per request. Without a token
+  they fall back to a local git working copy (`CODE_REPO_MODE=local`).
+- The code tools the LLM sees (`read_pipeline_file`, `list_pipeline_commits`,
+  `get_pipeline_commit`) are bound to that one repository and branch. Paths are limited
+  to the pipeline directories and `common/`. Owner and repository names never appear in a
+  prompt.
+- `fetch-context` correlates deploys: commits touching the failing pipeline between the
+  last successful run and the failure. The one-shot prompt shows the traceback's own lines
+  (innermost frame first, ±60 lines, numbered).
+
+## ADR-27: The merger, not the model, owns the facts
+**Status:** accepted (phase 5)
+
+**Decision.** `merge()` builds `RCAResponse` from the draft and the evidence:
+- The failed step and INC always come from the evidence.
+- Only evidence ids that were shown (`alert`, `log`, `dq:…`, `deploy:…`, `inc:…`,
+  `code:…#Lx-Ly`) survive.
+- Confidence is capped at 0.5 when no code was read and at 0.6 when the budget ran out,
+  and set to 0 on `none`. There is no novel-path cap: a deploy-caused defect goes the novel
+  way and must still be able to reach the draft-PR threshold in phase 6.
+- A proposed `code_change` must be inside the pipeline's directory, have no `..`, be one
+  of the files shown (one-shot), and parse with `ast.parse`; otherwise it is dropped.
+
+A parametrised test renders every prompt for all seven scenarios, from both the API and
+the archive, and asserts that no scenario key leaks.
+
+## ADR-28: Python 3.11+
+**Status:** accepted (phase 5)
+
+`langgraph` 1.2 and `langchain-core` 1.8 require Python ≥ 3.11, so `requires-python` moved
+from 3.10 to 3.11. The images already ran 3.12.
+
+## ADR-29: The real and the mock ServiceNow are separate targets
+**Status:** accepted (phase 5)
+
+`SERVICENOW_MODE` alone decides the host: `mock` uses `SERVICENOW_MOCK_URL` and a generated
+`MOCK_SERVICENOW_USER`/`_PASSWORD`; `pdi` uses `SERVICENOW_INSTANCE_URL` and the real login.
+Before this, filling in the instance URL redirected "mock" runs to the real instance, and
+the mock shared the real password. Real credentials are rendered into the cluster only in
+`pdi` mode.
+
+For the real instance `SERVICENOW_AUTH` is `basic`, `apikey` or `oauth`. The developer
+instance used here (release "Brazil") answered 401 to Basic on the Table API although the
+same login worked in the browser, so it runs on OAuth (password grant, token reuse, refresh,
+one renewal on a 401).
+
+## ADR-30: Credentials reach only the code that needs them
+**Status:** accepted (phase 5)
+
+- LiteLLM loads the nearest `.env` into `os.environ` when imported, unless
+  `LITELLM_MODE=PRODUCTION`. The gateway and the Holmes runner set it.
+- HolmesGPT's process gets none of the copilot's own settings from the environment
+  (ServiceNow, GitHub and S3 credentials); it gets the Gemini key and the MCP URLs.
+- Unit tests run under a socket guard (`tests/conftest.py`): connecting to anything but a
+  throwaway loopback port fails the test. The cluster's published ports count as live.
+
+## ADR-31: A novel diagnosis needs at least one tool result
+**Status:** accepted (phase 5)
+
+The prompt asks the agent to verify, but a prompt is not a guarantee: in an acceptance run
+HolmesGPT answered `bad_deploy` from the evidence alone, in one call, with 0.99 confidence.
+Now an answer without tool calls goes to the ReAct agent with the calls that are left. If
+that uses no tool either, the merger caps confidence at 0.6 and sets `needs_human`.
+
+## ADR-32: A tunnel delivers real alerts; the poller is the backup
+**Status:** accepted (2026-12-16)
+
+New Relic runs on the internet and the copilot on a laptop. Its webhook cannot reach
+`localhost:12000`, so `make tunnel` opens a cloudflared quick tunnel:
+
+```
+New Relic -> https://<random>.trycloudflare.com/nr-alert -> cloudflared -> localhost:12000
+          -> Argo Events -> aiops-incident-pipeline
+```
+
+Only this direction needs it. Failure events sent to New Relic, NerdGraph queries and
+every ServiceNow call are outgoing.
+
+| | Tunnel (webhook) | Poller |
+|---|---|---|
+| Latency | starts when the alert arrives | waits for the next poll |
+| Public URL | yes, while it runs | no |
+| Extra install | cloudflared | none |
+| Role here | main path and demos | backup when the webhook is lost |
+
+**Security.** Only the webhook port is exposed, and only while the tunnel runs. The Sensor
+ignores any request without the `X-Webhook-Secret` header. Traffic passes through
+Cloudflare.
+
+**Consequences.** A quick tunnel is free and needs no account, but its URL changes at every
+start, so `tunnel.sh --configure` updates New Relic each time. A cloud deployment would use
+a permanent HTTPS address instead (see `gke-deployment.md`).
 
 ## Phase 2 implementation notes
 

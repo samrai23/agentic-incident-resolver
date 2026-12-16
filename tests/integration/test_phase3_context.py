@@ -86,7 +86,7 @@ def itsm() -> HttpServiceNowClient:
 def clean_state(http):
     http.post(f"{NR}/admin/webhook", json={"enabled": True}).raise_for_status()
     yield
-    _run(PY, "scripts/reset.py")
+    _run(PY, "scripts/reset.py", "--yes-push")
 
 
 def _no_leak(text: str) -> None:
@@ -100,8 +100,8 @@ def _no_leak(text: str) -> None:
 def test_failure_evidence_end_to_end(scenario, http, argo, itsm):
     step, kind, attempts, dq_failed = EXPECTED[scenario]
     sc = SCENARIOS[scenario]
-    _run(PY, "scripts/reset.py")
-    _run(PY, "scripts/inject_fault.py", scenario)
+    _run(PY, "scripts/reset.py", "--yes-push")
+    _run(PY, "scripts/inject_fault.py", scenario, "--yes-push")
     out = _run(bash_exe(), "scripts/run_pipeline.sh", sc.pipeline, "--wait", check=False)
     info = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     assert info.get("PHASE") == "Failed", out
@@ -156,8 +156,8 @@ def test_expired_workflow_is_rebuilt_from_the_archive(tmp_path):
     # Data-quality results describe the marts when evidence is collected (fetch-context runs
     # seconds after the alert). Later scenarios reset the marts, so put this incident's data
     # back the way it was before rebuilding; the module teardown resets it again.
-    _run(PY, "scripts/reset.py")
-    _run(PY, "scripts/inject_fault.py", scenario)
+    _run(PY, "scripts/reset.py", "--yes-push")
+    _run(PY, "scripts/inject_fault.py", scenario, "--yes-push")
     _run("kubectl", "--context", KCTX, "-n", r["namespace"], "delete", "workflow", r["workflow"])
     payload = {
         "issueId": f"00000000-0000-4000-8000-{int(time.time()):012d}",

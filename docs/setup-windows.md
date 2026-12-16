@@ -22,7 +22,7 @@ winget install Kubernetes.kind Kubernetes.kubectl ezwinports.make
 Then **reopen Git Bash** so the new `PATH` is picked up. Also needed:
 
 - Git for Windows (provides Git Bash),
-- Python ≥ 3.10 on `PATH` as `python`.
+- Python ≥ 3.11 on `PATH` as `python`.
 
 Check:
 
@@ -30,6 +30,20 @@ Check:
 docker info >/dev/null && echo docker ok
 kind version; kubectl version --client; make --version; python --version
 ```
+
+### Only for real New Relic: cloudflared
+
+New Relic has to reach the webhook on this machine, which has no public address.
+`cloudflared` opens a temporary public URL that forwards to `localhost:12000`. It is free
+and needs no Cloudflare account. The mocks don't need it, and neither does the poller.
+
+```powershell
+winget install --id Cloudflare.cloudflared --version 2026.11.2
+```
+
+Reopen Git Bash, then run `make tunnel`: it opens the tunnel and points New Relic at the new
+URL. Keep it running while you demo; Ctrl-C closes the URL. The reasoning is in
+`docs/decisions.md`, ADR-32.
 
 ## 3. Shells
 
