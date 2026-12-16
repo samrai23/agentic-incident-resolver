@@ -34,11 +34,16 @@ class FakeNerdGraph:
             if name == "alertsPolicyCreate":
                 data = {name: {"id": self._add("policy", v["p"]["name"])}}
             elif name == "alertsNrqlConditionStaticCreate":
+                self.condition = v["c"]
                 data = {name: {"id": self._add("cond", v["c"]["name"])}}
             elif name == "aiNotificationsCreateDestination":
                 data = {
                     name: {"destination": {"id": self._add("dest", v["d"]["name"])}, "error": None}
                 }
+                self.objects["dest"][-1]["properties"] = v["d"]["properties"]
+            elif name == "aiNotificationsUpdateDestination":
+                self.objects["dest"][0]["properties"] = v["d"]["properties"]
+                data = {name: {"destination": {"id": v["i"]}, "error": None}}
             elif name == "aiNotificationsCreateChannel":
                 assert v["c"]["destinationId"] == "dest-1"
                 data = {name: {"channel": {"id": self._add("chan", v["c"]["name"])}, "error": None}}
@@ -91,6 +96,38 @@ def test_first_run_creates_second_run_changes_nothing() -> None:
     )
     assert fake.mutations == []
     assert all("exists" in a for a in plan.actions)
+
+
+def test_a_new_tunnel_url_updates_only_the_destination() -> None:
+    fake = FakeNerdGraph()
+    transport = httpx.MockTransport(fake.handler)
+    setup_newrelic.run(settings(), "https://one.example/nr-alert", dry=False, transport=transport)
+    fake.mutations.clear()
+    setup_newrelic.run(settings(), "https://two.example/nr-alert", dry=False, transport=transport)
+    assert fake.mutations == ["aiNotificationsUpdateDestination"]
+    assert fake.objects["dest"][0]["properties"][0]["value"] == "https://two.example/nr-alert"
+
+
+def test_a_single_failure_alerts_with_a_title_the_copilot_can_parse() -> None:
+    from pipeline.catalog import get_catalog
+    from pipeline.evidence.alert_parser import parse_alert
+
+    fake = FakeNerdGraph()
+    setup_newrelic.run(
+        settings(), "https://t/nr-alert", dry=False, transport=httpx.MockTransport(fake.handler)
+    )
+    assert fake.condition["signal"]["aggregationMethod"] == "EVENT_TIMER"
+    title = fake.condition["titleTemplate"]
+    tags = {
+        "workflowName": "sales-forecast-x7k2p",
+        "namespace": "pl-freshmart-ns",
+        "team": "forecasting",
+    }
+    for tag, value in tags.items():
+        assert tag in fake.condition["nrql"]["query"].split("FACET")[1]
+        title = title.replace("{{tags." + tag + "}}", value)
+    got = parse_alert(title, "", get_catalog())
+    assert (got.workflow_run, got.namespace, got.team) == tuple(tags.values())
 
 
 def test_dry_run_mutates_nothing() -> None:

@@ -422,6 +422,23 @@ environment and config; toolbox guardrails; the `pipeline_code` server; loopback
     attempts over about two minutes of waiting, and the incident text says "did not answer
     after N attempts" instead of carrying the provider's raw error.
 
+**Real services, 2026-12-16.** The cluster was switched to the real New Relic account and
+the ServiceNow developer instance, and one `missing_dates` failure ran end to end: pipeline
+failed 15:57:22 UTC → New Relic issue → poller picked it up 15:59:52 → a ServiceNow incident
+was created → the investigation finished by 16:01:30. The webhook path reached New Relic's
+delivery attempt but not the laptop, because of the tunnel problem below.
+
+14. **Checking the real API before trusting the fake.** The New Relic setup script passed
+    its tests against a fake, yet three settings would have broken the first real alert:
+    the aggregation method, the missing title template, and a webhook URL that was never
+    updated (ADR-33). Reading the live schema first meant all five resources were accepted
+    on the first run.
+15. **"Connected" is not "reachable".** cloudflared reported a healthy connection while the
+    hostname did not exist in DNS, and the script had already given New Relic the URL. New
+    Relic's `NrAiNotification` event showed the failed delivery. The script now proves the
+    URL answers before using it, and the poller, built in phase 2 for exactly this case,
+    carried the run.
+
 **Interview angles.** Why route at all (cost, latency, determinism for known patterns)? Why
 can a deploy override a 0.96 similarity? How do you keep an agent read-only (annotation
 filter, read-only servers, no kubeconfig, disabled built-ins, path guard, fixed repo)? How

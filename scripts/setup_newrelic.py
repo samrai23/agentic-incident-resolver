@@ -7,19 +7,18 @@
 
 Creates, or finds by name and reuses:
   1. alert policy      "incident-copilot: Argo pipeline failures"
-  2. NRQL condition    SELECT count(*) FROM ArgoWorkflowFailure FACET workflowName, namespace
+  2. NRQL condition    SELECT count(*) FROM ArgoWorkflowFailure FACET workflowName, namespace, team
   3. webhook destination + channel pointing at the Argo Events EventSource (via tunnel.sh),
      sending the issue payload the Sensor expects and the X-Webhook-Secret header
   4. workflow          policy's issues -> channel, on ACTIVATED
 
-Needs NEW_RELIC_MODE=real, NEW_RELIC_ACCOUNT_ID and NEW_RELIC_USER_KEY in .env. Run it twice
-and the second run changes nothing. If the API (or the free plan) refuses a step, the
-script stops and prints the exact UI steps for the rest; nothing half-configured is hidden.
+Needs NEW_RELIC_MODE=real, NEW_RELIC_ACCOUNT_ID and NEW_RELIC_USER_KEY in .env. A second
+run changes nothing, except that the destination follows a new tunnel URL. If the API (or
+the free plan) refuses a step, the script stops and prints the exact UI steps for the
+rest; nothing half-configured is hidden.
 
-Mutation and field names follow New Relic's NerdGraph documentation as researched on
-2026-12-12. They could not be exercised without an account, so the script is tested
-against a fake NerdGraph for idempotency, and any rejection by the real API is reported
-with the UI steps instead of being hidden.
+Field names were checked against the real NerdGraph schema on 2026-12-16; the unit tests
+use a fake NerdGraph for idempotency.
 """
 
 from __future__ import annotations
@@ -39,7 +38,9 @@ CONDITION_NAME = "ArgoWorkflowFailure count"
 DESTINATION_NAME = "incident-copilot argo-events webhook"
 CHANNEL_NAME = "incident-copilot triage"
 WORKFLOW_NAME = "incident-copilot triage"
-NRQL = "SELECT count(*) FROM ArgoWorkflowFailure FACET workflowName, namespace"
+NRQL = "SELECT count(*) FROM ArgoWorkflowFailure FACET workflowName, namespace, team"
+# Facets are available as tags. The copilot reads the run, namespace and team from this title.
+TITLE_TEMPLATE = "{{tags.workflowName}} in {{tags.namespace}} failed for team : {{tags.team}}"
 
 # Handlebars payload for the channel: the same JSON the mock sends (IssueWebhookPayload).
 PAYLOAD_TEMPLATE = (
@@ -145,8 +146,19 @@ def ensure_condition(
                 "nrql": {"query": NRQL},
                 "signal": {
                     "aggregationWindow": 60,
-                    "aggregationMethod": "EVENT_FLOW",
-                    "aggregationDelay": 120,
+                    # Failures are sparse. EVENT_FLOW closes a window only when a later
+                    # event arrives, so a single failure could wait forever; the timer
+                    # evaluates 60 s after the last event.
+                    "aggregationMethod": "EVENT_TIMER",
+                    "aggregationTimer": 60,
+                    "fillOption": "NONE",
+                },
+                "titleTemplate": TITLE_TEMPLATE,
+                # Each run is its own signal and sends one event: close its issue when quiet.
+                "expiration": {
+                    "expirationDuration": 600,
+                    "closeViolationsOnExpiration": True,
+                    "openViolationOnExpiration": False,
                 },
                 "terms": [
                     {
@@ -170,13 +182,32 @@ def _find_by_name(entities: list[dict[str, Any]], name: str) -> str | None:
 def ensure_destination(ng: NerdGraph, account: int, url: str, plan: Plan, dry: bool) -> str | None:
     data = ng(
         "query($a: Int!, $n: String) { actor { account(id: $a) { aiNotifications {"
-        " destinations(filters: {name: $n}) { entities { id name } } } } } }",
+        " destinations(filters: {name: $n}) { entities { id name properties { key value } }"
+        " } } } } }",
         {"a": account, "n": DESTINATION_NAME},
     )
-    found = _find_by_name(
-        data["actor"]["account"]["aiNotifications"]["destinations"]["entities"], DESTINATION_NAME
-    )
+    entities = data["actor"]["account"]["aiNotifications"]["destinations"]["entities"]
+    found = _find_by_name(entities, DESTINATION_NAME)
     if found:
+        props = next(e for e in entities if e["id"] == found).get("properties") or []
+        current = next((p["value"] for p in props if p["key"] == "url"), "")
+        if url and current != url:  # a quick tunnel gets a new URL at every start
+            plan.add(f"update webhook destination ({found}) -> {url}")
+            if not dry:
+                out = ng(
+                    "mutation($a: Int!, $i: ID!, $d: AiNotificationsDestinationUpdate!) {"
+                    " aiNotificationsUpdateDestination(accountId: $a, destinationId: $i,"
+                    " destination: $d) { destination { id } error {"
+                    " ... on AiNotificationsResponseError { description } } } }",
+                    {
+                        "a": account,
+                        "i": found,
+                        "d": {"properties": [{"key": "url", "value": url}]},
+                    },
+                )["aiNotificationsUpdateDestination"]
+                if not out.get("destination"):
+                    raise SetupError(f"destination update rejected: {out.get('error')}")
+            return found
         plan.add(f"webhook destination exists ({found})")
         return found
     plan.add(f"create webhook destination -> {url}")
@@ -297,7 +328,9 @@ Manual setup in the New Relic UI (one.newrelic.com), same result as this script:
      issue creation "One issue per condition and signal".
   2. In that policy: New alert condition > NRQL:
        {NRQL}
-     Threshold: critical when query result is above 0 at least once in 1 minute.
+     Aggregation: event timer, 60 s. Threshold: critical when above 0 at least once in 1
+     minute. Title template:
+       {TITLE_TEMPLATE}
   3. Alerts > Destinations > Webhook: name "{DESTINATION_NAME}", endpoint URL
        {webhook_url or "<tunnel URL from scripts/tunnel.sh>/nr-alert"}
   4. Alerts > Workflows > Add workflow "{WORKFLOW_NAME}": filter on the policy above,
