@@ -469,8 +469,25 @@ ignores any request without the `X-Webhook-Secret` header. Traffic passes throug
 Cloudflare.
 
 **Consequences.** A quick tunnel is free and needs no account, but its URL changes at every
-start, so `tunnel.sh --configure` updates New Relic each time. A cloud deployment would use
+start, so `tunnel.sh --configure` updates New Relic each time. It also has no uptime
+guarantee: on 2026-12-16 seven tunnels in a row connected, but their hostnames never
+resolved (checked against Cloudflare's own name servers for one of them). `tunnel.sh` therefore configures New Relic only
+after the URL has answered from the internet, and points to the poller when none does. A cloud deployment would use
 a permanent HTTPS address instead (see `gke-deployment.md`).
+
+## ADR-33: New Relic condition settings for rare, single events
+**Status:** accepted (2026-12-16)
+
+A failed run sends one event, then nothing. That shapes the NRQL condition:
+
+- **`EVENT_TIMER`, 60 s**, not `EVENT_FLOW`, which closes a window only when a later event
+  arrives: a single failure could wait indefinitely.
+- **Title template** built from the facets (`workflowName`, `namespace`, `team`). The
+  default title names only the condition, and the copilot reads the run from the title.
+- **The issue closes after 10 quiet minutes.** The poller sees only open issues, so it has
+  to be running within that time.
+
+Measured once on the real account: event to open issue, 102 s.
 
 ## Phase 2 implementation notes
 
