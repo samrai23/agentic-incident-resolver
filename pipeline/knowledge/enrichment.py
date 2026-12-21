@@ -78,11 +78,19 @@ class InvestigationArchive:
     def __init__(self, store: ObjectStore) -> None:
         self.store = store
 
-    def find(self, inc_id: str, around: date, window_days: int = 2) -> WorkflowFailure | None:
+    def find(
+        self, inc_id: str, around: date, window_days: int = 2, workflow: str | None = None
+    ) -> WorkflowFailure | None:
+        """The newest archived evidence for the INC, or None.
+
+        With `workflow`, evidence about another run is ignored: INC numbers are unique only
+        within one ServiceNow instance, and the archive can hold runs from two.
+        """
+        found: list[WorkflowFailure] = []
         for delta in range(-window_days, window_days + 1):
             day = around + timedelta(days=delta)
             keys = self.store.list(f"{day:%Y/%m/%d}/{inc_id}/")
-            for key in sorted(keys, reverse=True):  # newest run first
+            for key in keys:
                 if key.rsplit("/", 1)[-1] not in EVIDENCE_FILES:
                     continue
                 raw = self.store.get(key)
@@ -90,13 +98,17 @@ class InvestigationArchive:
                     continue
                 try:
                     data = json.loads(raw)
-                    # step1 writes FetchContextOutput ({"workflow_failure": {...}}).
-                    return WorkflowFailure.model_validate(data.get("workflow_failure", data))
+                    # The archive holds a plain WorkflowFailure; step 1's artifact wraps it.
+                    failure = WorkflowFailure.model_validate(data.get("failure", data))
                 except (ValueError, ValidationError) as exc:
                     log.warning(
                         "unreadable archive entry", extra={"key": key, "error": str(exc)[:200]}
                     )
-        return None
+                    continue
+                if workflow and failure.inc_context.workflow_run not in (None, workflow):
+                    continue
+                found.append(failure)
+        return max(found, key=lambda f: f.enriched_at, default=None)
 
 
 def final_message_of(description: str) -> str | None:
@@ -185,7 +197,7 @@ class Enricher:
         }
 
         if self.archive is not None:
-            found = self.archive.find(inc.inc_id, inc.created_at.date(), self.window_days)
+            found = self.archive.find(inc.inc_id, inc.created_at.date(), self.window_days, workflow)
             if found is not None and found.primary is not None:
                 stats.from_archive += 1
                 return self._from_failure(base, found, "investigation_archive")

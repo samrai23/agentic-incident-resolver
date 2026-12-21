@@ -76,6 +76,7 @@ def resolve_values(env: dict[str, str], env_file: Path = ENV_FILE) -> dict[str, 
     missing: list[str] = []
 
     gen("WEBHOOK_SHARED_SECRET", lambda: secrets.token_urlsafe(24))
+    gen("API_TOKEN", lambda: secrets.token_urlsafe(24))  # bearer token of the copilot API
     if nr_mode == "mock":
         values["NEW_RELIC_ACCOUNT_ID"] = values.get("NEW_RELIC_ACCOUNT_ID") or "0"
         gen("NEW_RELIC_LICENSE_KEY", lambda: "mock-lic-" + secrets.token_hex(12))
@@ -160,6 +161,15 @@ def resolve_values(env: dict[str, str], env_file: Path = ENV_FILE) -> dict[str, 
     values.setdefault("S3_ACCESS_KEY", "copilot")  # local-only SeaweedFS identity
     values.setdefault("S3_SECRET_KEY", "copilot-secret")
     values.setdefault("POLL_INTERVAL_S", "60")
+    for key, default in (
+        ("NOTIFIER", "console"),
+        ("TICKET_SINK", "auto"),
+        ("DRAFT_PR_ENABLED", "true"),
+        ("PR_CONFIDENCE_THRESHOLD", "0.75"),
+        ("JIRA_PROJECT_KEY", "OPS"),
+    ):
+        if values.get(key, "") in PLACEHOLDERS:
+            values[key] = default
     values["NEW_RELIC_MODE"], values["SERVICENOW_MODE"] = nr_mode, sn_mode
     values.setdefault("NEW_RELIC_REGION", "US")
 

@@ -7,7 +7,11 @@
 #                               follows s3://knowledge-base/kb/index/manifest.json
 #   kubernetes-mcp-server:8080  off-the-shelf (containers/kubernetes-mcp-server), read_only, core
 #                               toolset, Secrets denied; RBAC below is the real boundary
-#   mcp-inspector        :6274  web UI, preloaded with the five servers (make mcp-ui)
+#   servicenow-mcp       :8005  custom, ServiceNow incidents: read, add work note, set the
+#                               suggested RCA (phase 6; writes, so not offered to agents)
+#   github-mcp-writer    :8083  off-the-shelf GitHub MCP, branch/file/draft-PR/issue tools,
+#                               reachable only from the merge-fanout step (phase 6)
+#   mcp-inspector        :6274  web UI, preloaded with the servers (make mcp-ui)
 #
 # All speak Streamable HTTP at /mcp and are ClusterIP only: nothing is exposed outside the
 # cluster; `make mcp-ui` port-forwards the Inspector to 127.0.0.1.
@@ -445,6 +449,161 @@ spec:
   selector: { app: github-mcp }
   ports:
     - { name: mcp, port: 8082, targetPort: 8082 }
+---
+# ------------------------------------------------------------- phase 6: writers
+# servicenow-mcp (:8005) holds the ITSM credentials and can add notes, so only the MCP
+# Inspector and the copilot API (health checks) may reach it. Not in the agents' tool list.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicenow-mcp
+  namespace: aiops
+  labels: { app: servicenow-mcp, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: servicenow-mcp }
+  template:
+    metadata:
+      labels: { app: servicenow-mcp }
+    spec:
+      serviceAccountName: mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "mcp_servers.servicenow_mcp", "--port", "8005"]
+          env:
+            - { name: MCP_ALLOWED_HOSTS, value: "servicenow-mcp.aiops,servicenow-mcp.aiops.svc,servicenow-mcp.aiops.svc.cluster.local" }
+          envFrom:
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: mcp, containerPort: 8005 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8005 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8005 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 25m, memory: 96Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicenow-mcp
+  namespace: aiops
+spec:
+  selector: { app: servicenow-mcp }
+  ports:
+    - { name: mcp, port: 8005, targetPort: 8005 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: servicenow-mcp-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels: { app: servicenow-mcp }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: mcp-inspector } }
+        - podSelector: { matchLabels: { app: copilot-api } }
+      ports:
+        - { port: 8005, protocol: TCP }
+---
+# github-mcp-writer (:8083): the same GitHub MCP image with only the tools step 5 needs
+# (branch, file, draft PR, issues, and the reads that make them idempotent). It holds no
+# token: callers send theirs. Only the merge-fanout step pods may connect; the code in
+# pipeline/code/github_writer.py restricts branches to copilot/* and PRs to drafts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-mcp-writer
+  namespace: aiops
+  labels: { app: github-mcp-writer, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: github-mcp-writer }
+  template:
+    metadata:
+      labels: { app: github-mcp-writer }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: ghcr.io/github/github-mcp-server:v2.3.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - http
+            - --port
+            - "8083"
+            - --tools=get_file_contents,create_branch,create_or_update_file,create_pull_request,list_pull_requests,issue_write,list_issues
+          ports:
+            - { name: mcp, containerPort: 8083 }
+          readinessProbe:
+            tcpSocket: { port: 8083 }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 8083 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: github-mcp-writer
+  namespace: aiops
+spec:
+  selector: { app: github-mcp-writer }
+  ports:
+    - { name: mcp, port: 8083, targetPort: 8083 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: github-mcp-writer-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels: { app: github-mcp-writer }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { incident-copilot/publisher: "true" } }
+      ports:
+        - { port: 8083, protocol: TCP }
 ---
 # -------------------------------------------------------------------------- MCP Inspector
 # Web UI to browse each server's tools, call them and see the JSON live. `--config` is the

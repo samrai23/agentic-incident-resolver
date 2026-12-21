@@ -133,7 +133,15 @@ def run(
         (
             "merge-fanout",
             step5_merge_fanout.main,
-            [*rid, "--rca", str(paths["investigate"]), "--out", str(paths["merge-fanout"])],
+            [
+                *rid,
+                "--rca",
+                str(paths["investigate"]),
+                "--route",
+                str(paths["score-route"]),
+                "--out",
+                str(paths["merge-fanout"]),
+            ],
         ),
     ]
     done: dict[str, Path] = {}

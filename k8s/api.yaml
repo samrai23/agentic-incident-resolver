@@ -1,0 +1,75 @@
+# The copilot API (phase 6): POST /triage, GET /runs/{run_id}, GET /healthz, /docs (Swagger UI).
+# ClusterIP only; `make api-ui` port-forwards it to 127.0.0.1:8000. Writes need the bearer
+# token API_TOKEN (copilot-secrets). It reaches Argo through the Argo server, so its own
+# ServiceAccount needs no Kubernetes API access.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: copilot-api
+  namespace: aiops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: copilot-api
+  namespace: aiops
+  labels: { app: copilot-api, app.kubernetes.io/part-of: incident-copilot }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: copilot-api }
+  template:
+    metadata:
+      labels: { app: copilot-api }
+    spec:
+      serviceAccountName: copilot-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: aiops-pipeline:dev
+          imagePullPolicy: IfNotPresent
+          command:
+            - uvicorn
+            - pipeline.api.app:create_app
+            - --factory
+            - --host=0.0.0.0
+            - --port=8000
+            - --no-access-log
+          env:
+            - { name: ARGO_UI_URL, value: "https://localhost:2746" }
+          envFrom:
+            - configMapRef: { name: copilot-config }
+            - secretRef: { name: copilot-secrets }
+          ports:
+            - { name: http, containerPort: 8000 }
+          readinessProbe:
+            httpGet: { path: /livez, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /livez, port: 8000 }
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { memory: 384Mi }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: copilot-api
+  namespace: aiops
+spec:
+  selector: { app: copilot-api }
+  ports:
+    - { name: http, port: 8000, targetPort: 8000 }

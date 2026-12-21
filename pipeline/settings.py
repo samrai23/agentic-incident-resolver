@@ -136,6 +136,7 @@ class Settings(BaseModel):
     argo_base_url: str = "https://localhost:2746"
     argo_verify_tls: bool = False
     argo_token: SecretStr = SecretStr("")
+    argo_ui_url: str = "https://localhost:2746"  # links for people (the API's answers)
     triage_namespace: str = "aiops"
     s3_endpoint: str = "http://localhost:8333"
     s3_access_key: str = "copilot"
@@ -180,6 +181,26 @@ class Settings(BaseModel):
     mcp_dq_url: str = "http://localhost:18003/mcp"
     mcp_history_url: str = "http://localhost:18004/mcp"
     mcp_k8s_url: str = "http://localhost:18080/mcp"
+    # Writes incidents, so it is deliberately not in `mcp_servers` (the agents' tool list).
+    mcp_servicenow_url: str = "http://localhost:18005/mcp"
+
+    # Publishing (phase 6)
+    notifier: Literal["console", "slack", "discord"] = "console"
+    slack_webhook_url: SecretStr = SecretStr("")
+    discord_webhook_url: SecretStr = SecretStr("")
+    # auto: Jira when configured, else GitHub Issues when configured, else none.
+    ticket_sink: Literal["auto", "jira", "github_issues", "none"] = "auto"
+    jira_base_url: str = ""
+    jira_email: str = ""
+    jira_api_token: SecretStr = SecretStr("")
+    jira_project_key: str = "OPS"
+    jira_issue_type: str = "Task"
+    draft_pr_enabled: bool = True
+    pr_confidence_threshold: float = Field(default=0.75, ge=0, le=1)
+    pr_max_lines: int = Field(default=200, ge=1, le=2000)
+    # A second GitHub MCP server that offers write tools; only step 5 talks to it.
+    github_mcp_write_url: str = "http://localhost:8083/"
+    api_token: SecretStr = SecretStr("")  # bearer token of the copilot API
 
     # Logging
     log_level: str = "INFO"
@@ -290,6 +311,14 @@ def _requirements(s: Settings, group: str) -> tuple[str, ...]:
         return ("GEMINI_API_KEY", "LLM_MODEL")
     if group == "github":
         return ("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_OWNER", "GITHUB_PIPELINE_REPO")
+    if group == "jira":
+        return ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_PROJECT_KEY")
+    if group == "slack":
+        return ("SLACK_WEBHOOK_URL",)
+    if group == "discord":
+        return ("DISCORD_WEBHOOK_URL",)
+    if group == "api":
+        return ("API_TOKEN",)
     if group == "code":
         if s.code_repo_mode == "github":
             return ("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_OWNER", "GITHUB_PIPELINE_REPO")

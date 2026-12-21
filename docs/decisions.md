@@ -149,10 +149,56 @@ is fine on single-node kind; on GKE the guard would move to a small shared store
 Firestore) behind the same interface.
 
 ## ADR-13: AI RCAs are suggestions; only human-resolved incidents enter the KB
-**Status:** planned (phase 6)
+**Status:** accepted (phase 6)
+
+**Context.** The knowledge base teaches the router which failures are "known". If an AI
+guess entered it, the next similar failure would be answered from that guess with high
+confidence, and a wrong RCA would reinforce itself.
+
+**Decision.**
+- Step 5 writes a work note and `u_ai_suggested_rca`. It never changes the incident's
+  state; a person resolves it with the confirmed cause.
+- Only resolved incidents are exported (phase 4), and every note the copilot writes
+  starts with `[AI-SUGGESTION]`. The PDF parser drops those notes before it looks for the
+  `RCA:` line, so even a resolved incident can't carry the AI text into the index.
+- The ServiceNow MCP server has no create, state or resolve tool, and refuses to write to
+  a resolved incident.
+
+**Options considered.** Auto-resolving high-confidence incidents (rejected: no human
+check, and it would feed the loop). Indexing AI RCAs with a lower weight (rejected: hard
+to explain, and the router uses absolute similarity).
+
+**Consequence.** The knowledge base grows only as fast as people resolve incidents. A
+resolved INC whose investigation was archived is enriched from that archive (phase 4),
+matched by INC number *and* workflow name, because INC numbers repeat across instances.
 
 ## ADR-14: Draft-PR guardrails
-**Status:** planned (phase 6)
+**Status:** accepted (phase 6)
+
+**Decision.** A draft PR is opened only when all of these hold (checked in code, in
+`pipeline/publish/pull_request.py`, not asked of the model):
+
+| Check | Why |
+|---|---|
+| category `code_defect` | data or infrastructure problems aren't fixed in code |
+| confidence >= `PR_CONFIDENCE_THRESHOLD` (0.75) | an unverified novel answer is capped at 0.6, so it can't pass |
+| `code_change` is a `.py` file inside the failing pipeline's directory | no edits to shared code, CI or config |
+| under `PR_MAX_LINES` (200) lines and `ast.parse` passes | reviewable, at least syntactically valid |
+| differs from the deployed file and keeps every top-level function and class | the model saw a 120-line window; a truncated copy must not replace the file |
+
+The PR goes from `copilot/<INC>` to the `pipelines` branch, is always a draft, has a
+`[copilot]` title, the diagnosis, the `run_id`, and for a bad deploy the suspected commit.
+Nothing can merge it, and the writer refuses any branch that isn't `copilot/...`.
+
+**Security.** The text in a PR or issue comes from an LLM that read logs, so it's
+untrusted: `@mentions`, `#123` references and HTML are neutralised before posting, so a
+log line can't ping people, close issues or embed images. No ServiceNow host name goes into
+GitHub. On this public demo repository the issue bodies are synthetic; a company would use
+a private repository or Jira.
+
+**Consequence.** Some correct fixes are not proposed (low confidence, large files).
+That's the intended trade: a missed PR costs a few minutes, and a wrong merged PR costs an
+outage.
 
 ## ADR-15: Evidence allow-list
 **Status:** accepted (phase 3)
@@ -443,6 +489,10 @@ HolmesGPT answered `bad_deploy` from the evidence alone, in one call, with 0.99 
 Now an answer without tool calls goes to the ReAct agent with the calls that are left. If
 that uses no tool either, the merger caps confidence at 0.6 and sets `needs_human`.
 
+**Addendum (phase 6).** ReAct ignored the instruction too: in an acceptance run it answered
+on its first turn. Its first model call now sets `tool_choice="required"`; once a tool has
+answered, the model may conclude. The cap stays as the last line of defence.
+
 ## ADR-32: A tunnel delivers real alerts; the poller is the backup
 **Status:** accepted (2026-12-16)
 
@@ -554,3 +604,61 @@ Measured once on the real account: event to open issue, 102 s.
 - **KB bucket name:** `knowledge-base` replaces the spec's `kb`, which is not a valid S3 bucket
   name. Every spec path `s3://kb/...` (or "S3 `kb/`") maps to `s3://knowledge-base/...`.
 - **DuckDB `httpfs`** is pre-installed in the `pipelines:dev` image, so pods never download extensions.
+
+## ADR-34: Step 5 keeps a ledger, so retries post nothing twice
+**Status:** accepted (phase 6)
+
+Step 5 talks to four outside systems, and Argo retries a failed step. Without care, a
+retry after a Slack timeout would post a second work note and open a second ticket.
+
+**Decision.** The archive is written first; if it can't be, the step fails before any
+outward action. `actions.json` in the archive is rewritten after every action and read back
+at the start, so a retried step skips what is done. Each action is isolated: its failure
+is recorded in `errors` and the others still run. Across runs (a resubmit, a new
+`run_id`) idempotency comes from the systems themselves: tickets are found by the label
+`nr-<issueId>`, the PR by its branch and a marker with the issue id. A Jira create that
+times out is never repeated blindly: the sink searches again first.
+
+**Options considered.** A database of sent messages (rejected: one more stateful
+service). Idempotency keys (Slack and Discord webhooks don't support them).
+
+**Consequence.** A crash between an action and the ledger write can still repeat that
+one action; at-least-once is the honest guarantee for webhooks.
+
+## ADR-35: Writers are separate, narrow and fenced
+**Status:** accepted (phase 6)
+
+The investigation agents only see read-only tools (ADR-11, ADR-25). Phase 6 adds writes,
+kept away from them on three levels:
+
+| Level | ServiceNow | GitHub |
+|---|---|---|
+| Server | `servicenow-mcp`: get, add note, set suggestion; no state changes | a second GitHub MCP server, `github-mcp-writer`, started with `--tools=` (7 tools); the agents' server stays `--read-only` |
+| Network | NetworkPolicy: only the MCP Inspector and the API | NetworkPolicy: only pods labelled `incident-copilot/publisher` (the merge-fanout step) |
+| Code | marker on every note, length cap, no writes to resolved incidents | branches `copilot/*` only, drafts only, PR base fixed to the pipelines branch |
+
+Neither writer is in `Settings.mcp_servers`, the list HolmesGPT and the ReAct agent are
+built from, and a unit test checks it. The GitHub writer holds no token; the step sends its
+own.
+
+**Consequence.** The deterministic step does the writing, not an agent: what gets written
+is decided by code that can be tested. The ServiceNow MCP server exists for people (the
+Inspector) and future agents that are allowed to annotate.
+
+## ADR-36: Manual triage reuses the incident's identity
+**Status:** accepted (phase 6)
+
+`POST /triage {namespace, workflow}` must not start a second investigation of a failure
+that is already being investigated, nor open a second INC.
+
+**Decision.** The API looks for an open INC that names the workflow and uses its
+correlation id (the New Relic issue id) as the run's issue id. The run gets the same name
+as the automatic one, so Argo answers "already exists" and the API returns the existing
+run with `created: false`. With no INC it uses `manual-<workflow>`, and step 0 records
+the source as `manual`. A run already deleted from Argo can still be triaged from its
+archived logs with `failed_at`.
+
+**Security.** The API holds no Kubernetes credentials (it talks to the Argo server) and
+writes need a bearer token, generated into `.env` by `render_k8s.py`. It is ClusterIP
+only; `make api-ui` port-forwards it to 127.0.0.1.
+
