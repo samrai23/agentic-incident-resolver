@@ -139,7 +139,7 @@ make verify-phase5                        # every scenario -> routed, real LLM d
 
 `make cluster-up` generates local mock credentials (webhook secret, mock keys, ITSM
 password) into `.env` on first run. Real New Relic and a ServiceNow developer instance are
-optional: set `NEW_RELIC_MODE=real` / `SERVICENOW_MODE=pdi`, then see `make tunnel`.
+optional: set `NEW_RELIC_MODE=real` / `SERVICENOW_MODE=pdi`, then see `make tunnel`. The cluster runs in the modes `.env` sets. The phase 2 and 6 acceptance tests need the mocks (they resolve incidents through the mock's admin form), so run them after `NEW_RELIC_MODE=mock SERVICENOW_MODE=mock bash scripts/setup_dev_env.sh`. Then run `bash scripts/setup_dev_env.sh` again to return to real mode, and `make poller-on` while no tunnel is up.
 
 Endpoints:
 
