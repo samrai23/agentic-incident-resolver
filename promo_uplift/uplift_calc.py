@@ -10,7 +10,9 @@ from common.runtime import StepLogger, run_step
 STEP = "uplift-calc"
 
 
-def uplift_pct(promo_sales: float, baseline_sales: float) -> float:
+def uplift_pct(promo_sales: float, baseline_sales: float) -> float | None:
+    if baseline_sales == 0:
+        return None
     return (promo_sales - baseline_sales) / baseline_sales * 100.0
 
 
