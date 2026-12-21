@@ -50,6 +50,15 @@ code:
   code_repo_path: data/pipeline-monorepo
   github_mcp_url: http://localhost:8082/
 
+publish:
+  # Which channel and tracker to use is chosen in .env (NOTIFIER, TICKET_SINK).
+  draft_pr_enabled: true # never merges, never writes to the deployed branch
+  pr_confidence_threshold: 0.75
+  pr_max_lines: 200 # size limit of the proposed file
+  jira_issue_type: Task
+  github_mcp_write_url: http://localhost:8083/
+  mcp_servicenow_url: http://localhost:18005/mcp
+
 argo:
   argo_base_url: https://localhost:2746
   argo_verify_tls: false # self-signed TLS on the local Argo server

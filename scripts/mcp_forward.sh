@@ -13,7 +13,9 @@ FORWARDS=(
   "data-quality-mcp 18003:8003"
   "historical-inc-mcp 18004:8004"
   "kubernetes-mcp-server 18080:8080"
+  "servicenow-mcp 18005:8005"
   "github-mcp 8082:8082"
+  "github-mcp-writer 8083:8083"
 )
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT INT TERM

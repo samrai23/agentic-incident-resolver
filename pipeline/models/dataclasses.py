@@ -14,6 +14,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 __all__ = [
     "ActionResult",
+    "ArchivePointer",
     "ArgoWorkflowFailureEvent",
     "Category",
     "CodeChange",
@@ -33,7 +34,9 @@ __all__ = [
     "KbManifest",
     "MergeFanoutOutput",
     "NewRelicIssue",
+    "Notification",
     "ParseIncOutput",
+    "PullRequestRef",
     "RCADraft",
     "RCAResponse",
     "RetrieveOutput",
@@ -45,6 +48,9 @@ __all__ = [
     "StackFrame",
     "StepName",
     "StepOutput",
+    "TicketDraft",
+    "TicketRef",
+    "TicketSystem",
     "WorkflowFailure",
 ]
 
@@ -303,14 +309,69 @@ class RCAResponse(BaseModel):
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+TicketSystem = Literal["jira", "github_issues", "none"]
+
+
 class ActionResult(BaseModel):
-    archive_uri: str | None
-    notification: str | None
-    servicenow_updated: bool
-    ticket_url: str | None
-    ticket_system: Literal["jira", "github_issues", "none"]
-    pr_url: str | None
-    skipped: dict[str, str]  # action → reason
+    """What step 5 did. Also its ledger: a retried step reads it back and repeats nothing."""
+
+    archive_uri: str | None = None  # folder of this run in the investigations bucket
+    notification: str | None = None  # channel that received the message
+    servicenow_updated: bool = False
+    ticket_url: str | None = None
+    ticket_system: TicketSystem = "none"
+    pr_url: str | None = None
+    pr_branch: str | None = None
+    skipped: dict[str, str] = Field(default_factory=dict)  # action → why it did not apply
+    errors: dict[str, str] = Field(default_factory=dict)  # action → what went wrong
+
+
+class TicketDraft(BaseModel):
+    """A ticket before it exists. `dedupe_label` makes creating it idempotent."""
+
+    title: str = Field(min_length=1, max_length=250)
+    body: str  # Markdown
+    labels: list[str] = Field(default_factory=list)
+    dedupe_label: str
+
+
+class TicketRef(BaseModel):
+    system: TicketSystem
+    key: str  # "OPS-12" or "#12"
+    url: str
+    created: bool  # False: it already existed
+
+
+class PullRequestRef(BaseModel):
+    number: int
+    url: str
+    state: str = "open"
+    draft: bool = True
+    body: str = ""
+
+
+class Notification(BaseModel):
+    """The channel message, independent of where it is posted."""
+
+    inc_id: str | None
+    pipeline: str
+    failed_step: str
+    category: Category
+    confidence: float
+    path: str
+    root_cause: str  # one line
+    needs_human: bool
+    run_id: str
+    links: dict[str, str] = Field(default_factory=dict)  # label → URL or archive key
+
+
+class ArchivePointer(BaseModel):
+    """`runs/<run_id>.json` in the archive: finds a run without listing every date."""
+
+    run_id: str
+    prefix: str
+    inc_id: str | None
+    nr_issue_id: str
 
 
 # =========================================================================== phase 2 wire formats

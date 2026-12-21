@@ -138,9 +138,17 @@ class LLMGateway(Protocol):
     ) -> M: ...
 
     def chat(
-        self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None, *, purpose: str = ""
+        self,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        *,
+        purpose: str = "",
+        tool_choice: ToolChoice | None = None,
     ) -> ChatReply: ...
 
+
+# "required": the model must call a tool on this turn (Gemini function-calling mode ANY).
+ToolChoice = Literal["auto", "required"]
 
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S)
 _RETRY_DELAY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
@@ -218,12 +226,14 @@ class LiteLLMGateway:
         *,
         response_format: type[BaseModel] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: ToolChoice | None = None,
         purpose: str,
     ) -> dict[str, Any]:
         payload = {
             "messages": messages,
             "schema": response_format.model_json_schema() if response_format else None,
             "tools": tools,
+            **({"tool_choice": tool_choice} if tool_choice else {}),
         }
         key = cache_key(model, payload)
         if self.cache is not None and (hit := self.cache.get(key)) is not None:
@@ -239,6 +249,8 @@ class LiteLLMGateway:
             kwargs["response_format"] = response_format
         if tools:
             kwargs["tools"] = tools
+            if tool_choice:
+                kwargs["tool_choice"] = tool_choice
         for attempt in range(self.max_retries + 1):
             if self.guard is not None:
                 self.guard.acquire(model)
@@ -357,12 +369,18 @@ class LiteLLMGateway:
             raise LLMOutputInvalid(f"{purpose}: reply still invalid after repair: {exc}") from exc
 
     def chat(
-        self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None, *, purpose: str = ""
+        self,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        *,
+        purpose: str = "",
+        tool_choice: ToolChoice | None = None,
     ) -> ChatReply:
         data = self._complete(
             self.model,
             [m.wire() for m in messages],
             tools=[t.wire() for t in tools] if tools else None,
+            tool_choice=tool_choice,
             purpose=purpose,
         )
         return ChatReply.model_validate(data)
@@ -400,10 +418,15 @@ class CappedGateway:
         return self.inner.generate_structured(prompt, schema, **kw)
 
     def chat(
-        self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None, *, purpose: str = ""
+        self,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        *,
+        purpose: str = "",
+        tool_choice: ToolChoice | None = None,
     ) -> ChatReply:
         self._check()
-        return self.inner.chat(messages, tools, purpose=purpose)
+        return self.inner.chat(messages, tools, purpose=purpose, tool_choice=tool_choice)
 
 
 StructuredResponder = Callable[[str, type[BaseModel], str], BaseModel | str | Exception]
@@ -423,6 +446,7 @@ class FakeLLMGateway:
         self.calls = 0
         self.prompts: list[tuple[str, str]] = []  # (purpose, prompt)
         self.chats: list[list[ChatMessage]] = []
+        self.tool_choices: list[ToolChoice | None] = []
         self.reserved: list[int] = []
 
     def reserve(self, n: int) -> None:
@@ -449,10 +473,16 @@ class FakeLLMGateway:
         return schema.model_validate(reply.model_dump())
 
     def chat(
-        self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None, *, purpose: str = ""
+        self,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        *,
+        purpose: str = "",
+        tool_choice: ToolChoice | None = None,
     ) -> ChatReply:
         self.calls += 1
         self.chats.append(list(messages))
+        self.tool_choices.append(tool_choice)
         if self._chat is None:
             raise LLMError("FakeLLMGateway has no chat responder")
         reply = self._chat(list(messages), list(tools or []))
@@ -476,7 +506,12 @@ class UnconfiguredGateway:
         raise LLMError(self.reason)
 
     def chat(
-        self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None, *, purpose: str = ""
+        self,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        *,
+        purpose: str = "",
+        tool_choice: ToolChoice | None = None,
     ) -> ChatReply:
         raise LLMError(self.reason)
 

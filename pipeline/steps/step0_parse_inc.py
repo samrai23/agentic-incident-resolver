@@ -20,6 +20,7 @@ from pipeline.logging_setup import bind_run_id, configure_logging
 from pipeline.models import IssueWebhookPayload, ParseIncOutput
 from pipeline.settings import get_settings
 from pipeline.steps._io import base_parser, write_model
+from pipeline.triage_submission import MANUAL_PREFIX
 
 log = logging.getLogger("pipeline.steps.step0_parse_inc")
 
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
             log.error("invalid webhook payload", extra={"error": str(exc)[:500]})
             return 2
         source = "newrelic" if settings.new_relic_mode == "real" else "newrelic_mock"
+        if payload.issue_id.startswith(MANUAL_PREFIX):  # POST /triage on the copilot API
+            source = "manual"
         incident = build_incident(payload, args.run_id, source, get_catalog())
         notes = []
         if args.no_servicenow or settings.missing("servicenow"):

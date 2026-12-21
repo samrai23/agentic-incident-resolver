@@ -444,3 +444,59 @@ can a deploy override a 0.96 similarity? How do you keep an agent read-only (ann
 filter, read-only servers, no kubeconfig, disabled built-ins, path guard, fixed repo)? How
 do you share a rate limit between processes you don't control? Why does the merger, not
 the model, decide the failed step? Why is a capped investigation still useful?
+
+## Phase 6: publish, feedback and the API
+
+Step 5 stopped being a stub. After the diagnosis it archives the run, opens or finds a
+ticket, opens a draft PR when the gate allows, writes a note on the ServiceNow incident and
+notifies the channel. A second GitHub MCP server and a ServiceNow MCP server do the writes,
+fenced by NetworkPolicies. An HTTP API covers manual triage, archived runs and health.
+
+**Problems worth telling**
+
+1. **The feedback loop could have learned its own guesses.** The knowledge-base parser
+   takes any `RCA:` text in an incident's work notes as the confirmed cause. A copilot note
+   containing that word, on an incident a person later resolved, would have entered the
+   index as human truth. Every copilot note now starts with `[AI-SUGGESTION]`, and the
+   parser drops those notes before reading anything (ADR-13). The same review showed that
+   the mock ITSM wrote "Root cause:" on resolution, so the parser had never picked up the
+   human's cause; it fell back to the resolution steps. The mock now writes `RCA:` like
+   the seeded history does.
+2. **A latent bug in phase 4.** Enrichment read archived evidence through a
+   `workflow_failure` key that nothing ever wrote. It went unnoticed because the archive
+   was empty until now. The archive holds a plain `WorkflowFailure`; the reader accepts both.
+3. **INC numbers are not unique.** The mock and the real instance both count from
+   INC0010001. Evidence is now matched by INC number *and* workflow name. Each PR carries a
+   marker with the New Relic issue id, and a branch that belongs to another issue gets a
+   suffix.
+4. **"Complete new file content" from a model that saw 120 lines.** The investigation shows
+   the model a window of the file, but a PR replaces the whole file. The gate now refuses a
+   new file that drops any top-level function or class of the deployed one, or doesn't
+   change it.
+5. **Retries must not post twice.** Argo retries step 5 on failure, and a retry after a
+   Slack timeout would add a second note and ticket. `actions.json` in the archive is the
+   ledger: written after each action, read back first (ADR-34).
+6. **An outage, handled as designed.** In the first acceptance run Gemini answered 503 for
+   all seven attempts of the `zero_baseline` diagnosis. Step 5 still archived the evidence,
+   wrote the note and opened the ticket, and the gate opened no PR for a diagnosis of
+   `unknown` at confidence 0. A one-token request a few minutes later answered in 1.1 s.
+7. **The rule in the prompt was ignored again.** With ADR-31 in place, `bad_deploy`
+   reached the ReAct check, and ReAct also answered on its first turn without a tool. The
+   cap to 0.6 did its job and blocked the PR, but the test expects a verified answer. Its
+   first turn now sets `tool_choice="required"` (Gemini's function-calling mode ANY), so the
+   model must call a tool before it may conclude. A live probe showed the difference: the
+   same question gave "4" without it and a tool call with it.
+   The first rerun hit a second Gemini outage and degraded cleanly, archived and ticketed
+   with no PR. The next run verified the commit with `github.get_commit` and opened
+   the draft PR.
+8. **Are the NetworkPolicies enforced?** kind's default CNI (kindnet) enforces them. The
+   acceptance test proves it from inside the cluster: an ordinary pod can't open a
+   connection to either writer, while it can reach a read-only server, and the API can
+   reach the ServiceNow MCP server.
+
+**Interview angles.** Why is the writer a separate server rather than a flag on the
+agent's? Why does code, not the model, decide whether a PR is opened? What makes a step
+with four side effects safe to retry? How does a human stay the source of truth in a
+system that learns from its own output? Why use GitHub Issues as the tracker in a
+public demo, and what would change for a company?
+

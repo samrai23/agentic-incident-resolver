@@ -11,6 +11,8 @@ several physical rows and page breaks fall anywhere, so:
   nothing about a root cause and are dropped.
 
 The RCA is the text of the "RCA:" work note; without one, the steps taken to resolve.
+Work notes written by the copilot are removed first: its suggestion must never come back
+as if a human had confirmed it.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from pipeline.knowledge.columns import (
+    AI_NOTE_MARKERS,
     CATEGORY_SLUGS,
     EXPORT_COLUMNS,
     JUNK_CLOSE_CODES,
@@ -94,12 +97,24 @@ def extract_rca(work_notes: str, steps: str) -> str:
     return m.group(1).strip() if m else steps
 
 
+def drop_ai_notes(work_notes: str) -> str:
+    """Remove the copilot's own journal entries from the joined work-notes text."""
+    entries = re.split(rf"(?={_JOURNAL_HEADER})", work_notes)
+    kept = [
+        e
+        for e in entries
+        if not re.sub(rf"^{_JOURNAL_HEADER}\s*", "", e).startswith(AI_NOTE_MARKERS)
+    ]
+    return "".join(kept).strip()
+
+
 def _ts(text: str) -> datetime:
     return datetime.strptime(text.strip(), TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
 
 
 def to_incident(record: dict[str, str]) -> KbIncident:
     label = record["Root Cause Category"].strip().lower()
+    notes = drop_ai_notes(record["Comments and Work notes"])
     return KbIncident(
         inc_id=record["Number"],
         severity=record["Severity"],
@@ -108,12 +123,10 @@ def to_incident(record: dict[str, str]) -> KbIncident:
         short_description=record["Short Description"],
         description=record["Description"],
         close_code=record["Close code"],
-        work_notes=record["Comments and Work notes"],
+        work_notes=notes,
         steps_to_resolve=record["Steps taken to resolve the issue"],
         root_cause_category=CATEGORY_SLUGS.get(label, "unknown"),  # type: ignore[arg-type]
-        rca=extract_rca(
-            record["Comments and Work notes"], record["Steps taken to resolve the issue"]
-        ),
+        rca=extract_rca(notes, record["Steps taken to resolve the issue"]),
     )
 
 

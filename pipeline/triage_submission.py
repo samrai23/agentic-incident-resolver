@@ -20,6 +20,8 @@ NAME_PREFIX = "aiops-pipeline-"
 PAYLOAD_PARAM = "webhook-payload"
 LABEL_TRIGGER = "incident-copilot/trigger"
 LABEL_ISSUE = "incident-copilot/issue-id"
+# Issue ids the copilot API invents when no New Relic issue is known (POST /triage).
+MANUAL_PREFIX = "manual-"
 # The Sensor's Go template for metadata.name (must produce the same string).
 SENSOR_NAME_TEMPLATE = "aiops-pipeline-{{ .Input.body.issueId | lower }}"
 

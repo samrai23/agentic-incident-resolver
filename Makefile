@@ -25,7 +25,8 @@ SCENARIO  ?=
         itsm-seed poller-on poller-off poller-once webhook-on webhook-off urls tunnel \
         setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver \
         history-logs kb-refresh kb-local verify-phase4 \
-        mcp-forward code-bootstrap holmes-venv holmes-toolsets investigate verify-phase5
+        mcp-forward code-bootstrap holmes-venv holmes-toolsets investigate verify-phase5 \
+        api api-ui verify-phase6
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -123,6 +124,7 @@ urls: ## Print the demo UIs
 	@echo "S3 (SeaweedFS)                  : http://localhost:8333"
 	@echo "MCP Inspector (MCP tools)       : make mcp-ui  -> http://localhost:6274"
 	@echo "Knowledge refresh (Argo)        : https://localhost:2746/cron-workflows/aiops/kb-refresh"
+	@echo "Copilot API (Swagger UI)        : make api-ui  -> http://localhost:8000/docs"
 
 mcp-ui: ## MCP Inspector on localhost:6274 (port-forward, preloaded with the MCP servers)
 	bash scripts/mcp_ui.sh
@@ -175,6 +177,16 @@ investigate: $(VENV_PY) ## Run the copilot on the laptop: make investigate PAYLO
 
 verify-phase5: $(VENV_PY) ## Phase 5 acceptance: every scenario -> routed, real LLM diagnosis
 	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase5_investigation.py -v -s
+
+# ---------------------------------------------------------------- phase 6: publish + API
+api: $(VENV_PY) ## Run the copilot API on the laptop (http://localhost:8000/docs)
+	$(PY) -m uvicorn pipeline.api.app:create_app --factory --host 127.0.0.1 --port 8000
+
+api-ui: ## Port-forward the in-cluster copilot API to http://localhost:8000/docs
+	$(KCTL) -n aiops port-forward --address 127.0.0.1 svc/copilot-api 8000:8000
+
+verify-phase6: $(VENV_PY) ## Phase 6 acceptance: archive, note, ticket, notify, gated draft PRs, API
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase6_publish.py -v -s
 
 clean: ## Remove generated data and caches (keeps .venv and the cluster)
 	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache

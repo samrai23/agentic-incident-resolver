@@ -97,7 +97,10 @@ def test_poller_ships_scaled_to_zero_and_pipeline_has_deadline() -> None:
     [rca] = templates["investigate"]["outputs"]["artifacts"]
     assert "steps['gemini-rca']" in rca["fromExpression"]
     merge_args = templates["pipeline"]["steps"][-1][0]["arguments"]["artifacts"]
-    assert merge_args == [{"name": "rca", "from": "{{steps.investigate.outputs.artifacts.rca}}"}]
+    assert merge_args == [  # the diagnosis and the evidence it was made from
+        {"name": "rca", "from": "{{steps.investigate.outputs.artifacts.rca}}"},
+        {"name": "route", "from": "{{steps.score-route.outputs.artifacts.route}}"},
+    ]
     llm_steps = {"gemini-rca", "holmes-rca"}  # a retry re-spends LLM budget: retry once only
     for name, t in templates.items():
         if "container" not in t:

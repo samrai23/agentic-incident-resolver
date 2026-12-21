@@ -6,7 +6,7 @@
 #   score-route    step3   similarity -> one_shot | novel (output parameter)   route.json
 #   gemini-rca     step4a  one-shot structured diagnosis       (when one_shot) rca.json
 #   holmes-rca     step4b  HolmesGPT / ReAct over MCP tools     (when novel)   rca.json
-#   merge-fanout   step5   archive, notify, ServiceNow writeback, ...           actions.json  (phase 6)
+#   merge-fanout   step5   archive, ticket, draft PR, ServiceNow note, notify  actions.json
 #
 # Submitted by the Sensor (webhook) or the poller (NerdGraph), always named
 # aiops-pipeline-<issueId>, with the webhook body as parameter `webhook-payload`.
@@ -78,6 +78,7 @@ spec:
             arguments:
               artifacts:
                 - { name: rca, from: "{{steps.investigate.outputs.artifacts.rca}}" }
+                - { name: route, from: "{{steps.score-route.outputs.artifacts.route}}" }
 
     - name: investigate
       inputs:
@@ -295,9 +296,13 @@ spec:
 
     - name: merge-fanout
       retryStrategy: *retry
+      metadata:
+        # The only pods the GitHub MCP writer accepts (NetworkPolicy in k8s/mcp-servers.yaml).
+        labels: { incident-copilot/publisher: "true" }
       inputs:
         artifacts:
           - { name: rca, path: /tmp/in/rca.json }
+          - { name: route, path: /tmp/in/route.json } # the evidence, for the archive
       container:
         image: aiops-pipeline:dev
         imagePullPolicy: IfNotPresent
@@ -306,6 +311,7 @@ spec:
           - -m
           - pipeline.steps.step5_merge_fanout
           - --rca=/tmp/in/rca.json
+          - --route=/tmp/in/route.json
           - --out=/tmp/out/actions.json
         env: *step-env
         envFrom: *step-envfrom

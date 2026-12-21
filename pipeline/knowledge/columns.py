@@ -33,3 +33,8 @@ CATEGORY_LABELS = {
 CATEGORY_SLUGS = {label.lower(): slug for slug, label in CATEGORY_LABELS.items()}
 
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"  # ServiceNow sys_created_on / sys_updated_on (UTC)
+
+# First characters of every work note the copilot writes. The parser drops such entries, so
+# an AI suggestion can't enter the knowledge base as a confirmed root cause.
+AI_NOTE_MARKER = "[AI-SUGGESTION]"
+AI_NOTE_MARKERS = (AI_NOTE_MARKER, "[u_ai_suggested_rca]")

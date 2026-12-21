@@ -237,12 +237,12 @@ section_mcp() {
   kapply "$ROOT/k8s/mcp-servers.yaml" >/dev/null
   # Always restart: with SKIP_BUILD=1 a freshly loaded :dev image is otherwise not picked up.
   k -n aiops rollout restart deployment/argo-workflows-mcp deployment/log-mcp \
-    deployment/data-quality-mcp deployment/historical-inc-mcp >/dev/null
+    deployment/data-quality-mcp deployment/historical-inc-mcp deployment/servicenow-mcp >/dev/null
   # The Inspector reads its server list at start.
   k -n aiops rollout restart deployment/mcp-inspector >/dev/null
   local d
   for d in argo-workflows-mcp log-mcp data-quality-mcp historical-inc-mcp kubernetes-mcp-server \
-    github-mcp mcp-inspector; do
+    github-mcp servicenow-mcp github-mcp-writer mcp-inspector; do
     k -n aiops rollout status "deployment/$d" --timeout=300s
   done
 }
@@ -259,10 +259,18 @@ section_investigation() {
   kapply "$ROOT/k8s/llm-state.yaml" >/dev/null
 }
 
+# ---------------------------------------------------------------- phase 6: publish + API
+section_api() {
+  log "copilot API (POST /triage, GET /runs/{id}, GET /healthz)"
+  kapply "$ROOT/k8s/api.yaml" >/dev/null
+  k -n aiops rollout restart deployment/copilot-api >/dev/null
+  k -n aiops rollout status deployment/copilot-api --timeout=180s
+}
+
 summary() {
   cat <<TXT
 
-$(log "platform is up (phases 1-5)")
+$(log "platform is up (phases 1-6)")
   Argo UI/API        : https://localhost:2746   (self-signed TLS; Event Flow page shows the trigger)
   Mock observability : http://localhost:9000    (issues, webhook deliveries, events)
   Mock ITSM          : http://localhost:9100    (user/password: MOCK_SERVICENOW_USER / _PASSWORD in .env)
@@ -270,6 +278,7 @@ $(log "platform is up (phases 1-5)")
   MCP Inspector      : make mcp-ui              (port-forward; opens with its token)
   S3 (SeaweedFS)     : http://localhost:8333    (local-only identity copilot / copilot-secret)
   Knowledge refresh  : https://localhost:2746/cron-workflows/aiops/kb-refresh
+  Copilot API        : make api-ui              (http://localhost:8000/docs, token API_TOKEN in .env)
   Next               : make seed && make itsm-seed && make history-logs && make kb-refresh,
                        then  make inject SCENARIO=<name> RUN=1
 TXT
@@ -288,5 +297,6 @@ section_events
 section_mcp
 section_kb
 section_investigation
+section_api
 section_pipelines
 summary

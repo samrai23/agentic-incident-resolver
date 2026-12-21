@@ -274,7 +274,7 @@ class IncidentStore:
             "u_root_cause_category": category_label(root_cause_category),
             "u_steps_to_resolve": steps_to_resolve,
         }
-        note = f"Resolved ({close_code}). Root cause: {close_notes}"
+        note = f"Resolved ({close_code}). RCA: {close_notes}"
         if not self.custom_fields:
             note += f"\nRoot Cause Category: {category_label(root_cause_category)}"
             note += f"\nSteps taken to resolve: {steps_to_resolve}"

@@ -7,6 +7,7 @@ import json
 from pipeline.catalog import get_catalog
 from pipeline.clients.argo import FakeArgoClient
 from pipeline.clients.logstore import LocalLogStore
+from pipeline.clients.objectstore import LocalObjectStore
 from pipeline.evidence.collector import Collector
 from pipeline.knowledge.embedder import HashingEmbedder
 from pipeline.knowledge.retriever import Retriever
@@ -19,6 +20,7 @@ from pipeline.models import (
     RetrieveOutput,
     ScoreRouteOutput,
 )
+from pipeline.publish import factory
 from pipeline.steps import (
     step0_parse_inc,
     step1_fetch_context,
@@ -56,6 +58,12 @@ def offline(monkeypatch, tmp_path) -> FakeLLMGateway:  # type: ignore[no-untyped
     )
     monkeypatch.setattr(step2_rag_retrieve, "code_host_from_settings", lambda _s: None)
     monkeypatch.setattr(step4b_holmes, "code_host_from_settings", lambda _s: None)
+    archive = LocalObjectStore(tmp_path / "archive", "investigations")
+    monkeypatch.setattr(
+        step5_merge_fanout,
+        "publisher_from_settings",
+        lambda s: factory.publisher_from_settings(s, archive_store=archive),
+    )
     llm = FakeLLMGateway()  # any call fails the test: there is no evidence to reason about
     for step in (step4a_gemini, step4b_holmes):
         monkeypatch.setattr(step, "gateway_from_settings", lambda _s: llm)
@@ -82,7 +90,8 @@ def test_parse_fetch_investigate_fanout_chain(tmp_path, monkeypatch) -> None:
     assert path.read_text() == "novel"
     assert step4b_holmes.main(["--route", str(route), "--out", str(rca)]) == 0
     assert step4a_gemini.main(["--route", str(route), "--out", str(tmp_path / "rca-a.json")]) == 0
-    assert step5_merge_fanout.main(["--run-id", RUN, "--rca", str(rca), "--out", str(ac)]) == 0
+    step5 = ["--run-id", RUN, "--rca", str(rca), "--route", str(route), "--out", str(ac)]
+    assert step5_merge_fanout.main(step5) == 0
     c = read_model(inc, ParseIncOutput)
     assert c.run_id == RUN and c.incident.inc_id == "INC0010007"
     assert c.incident.nr_issue_id == PAYLOAD["issueId"] and c.incident.nr_alert_id == "policy-1"
@@ -97,13 +106,20 @@ def test_parse_fetch_investigate_fanout_chain(tmp_path, monkeypatch) -> None:
     assert i.rca.source_path == "none" and i.rca.needs_human and i.rca.llm_calls == 0
     assert llm.calls == 0
     p = read_model(ac, MergeFanoutOutput)
-    assert p.actions.ticket_system == "none" and set(p.actions.skipped) == {
-        "archive",
-        "notify",
-        "servicenow",
-        "ticket",
-        "pull_request",
-    }
+    # archived; logged to the console; no tracker, no ITSM and no PR in this setup
+    a = p.actions
+    assert (
+        a.archive_uri
+        and a.archive_uri.rstrip("/").endswith(f"/INC0010007/{RUN}")
+        and a.notification == "console"
+    )
+    assert a.ticket_system == "none" and a.ticket_url is None and a.pr_url is None
+    assert set(a.skipped) == {"ticket", "pull_request", "servicenow"} and not a.errors
+    assert a.skipped["pull_request"].startswith("gate: category is unknown")
+    archived = sorted(f.name for f in (tmp_path / "archive").rglob("*") if f.is_file())
+    assert archived == sorted(
+        [f"{RUN}.json", "actions.json", "diagnosis.json", "evidence.json", "report.md"]
+    )
     # every artifact carries the run id
     for artifact in (inc, ctx, ret, route, rca, ac):
         assert json.loads(artifact.read_text())["run_id"] == RUN

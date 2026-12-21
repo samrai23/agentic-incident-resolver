@@ -114,8 +114,14 @@ class GatewayChatModel(BaseChatModel):
         run_manager: Any = None,
         **kwargs: Any,
     ) -> ChatResult:
+        # Until a tool has answered, the model must call one: a prompt asking it to verify
+        # is not enough (ADR-31), so the API call enforces it.
+        verified = any(isinstance(m, ToolMessage) for m in messages)
         reply = self.gateway.chat(
-            [to_chat_message(m) for m in messages], self.tool_specs or None, purpose=self.purpose
+            [to_chat_message(m) for m in messages],
+            self.tool_specs or None,
+            purpose=self.purpose,
+            tool_choice=None if verified or not self.tool_specs else "required",
         )
         message = AIMessage(
             content=reply.content,

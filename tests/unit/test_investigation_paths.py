@@ -178,6 +178,8 @@ def test_novel_path_react_for_every_scenario(name: str) -> None:
     assert rca.tool_calls == ["argo_workflows.list_failed_nodes"]
     assert rca.llm_calls == 3  # two agent turns + the normalising call
     assert rca.category == CATEGORY[name]
+    # the first turn must call a tool; once a tool has answered, the model may conclude
+    assert llm.tool_choices == ["required", None]
 
 
 def test_holmes_path_and_its_budget_reservation() -> None:
