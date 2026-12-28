@@ -18,7 +18,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
             "week_start": pd.to_datetime(df["week_start"]),
             "sales": df["sales"].astype("float64"),
             "units": df["units"].astype("int64"),
-            "avg_price": df["sales"] / df["unit_qty"].clip(lower=1),
+            "avg_price": df["sales"] / df["units"].clip(lower=1),
         }
     )
     by_store = feats.groupby("store_id", sort=False)
