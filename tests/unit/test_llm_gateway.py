@@ -278,25 +278,73 @@ def test_strip_fences() -> None:
     assert strip_fences(' {"a": 1} ') == '{"a": 1}'
 
 
-def test_tracing_is_off_without_a_key_and_sends_each_call_at_once() -> None:
-    from pipeline.llm.gateway import langsmith_tracer
+def test_tracing_is_off_without_a_key() -> None:
+    from pipeline.llm.tracing import tracer_from_settings
 
-    assert langsmith_tracer(load_settings(env={"LANGSMITH_API_KEY": ""})) is None
-    tracer = langsmith_tracer(load_settings(env={"LANGSMITH_API_KEY": "lsv2_test_key"}))
-    assert tracer is not None and tracer.batch_size == 1  # step pods exit within seconds
+    assert tracer_from_settings(load_settings(env={"LANGSMITH_API_KEY": ""})) is None
+    tracer = tracer_from_settings(
+        load_settings(
+            env={
+                "LANGSMITH_API_KEY": "lsv2_pt_test",
+                "LANGSMITH_ENDPOINT": "https://aws.api.smith.langchain.com",
+            }
+        )
+    )
+    assert tracer is not None and tracer.url == "https://aws.api.smith.langchain.com/runs/batch"
 
 
-def test_traced_calls_carry_purpose_and_run_id(tmp_path) -> None:
+class RecordingTracer:
+    def __init__(self) -> None:
+        self.runs: list[dict] = []
+
+    def record(self, **kw: object) -> None:
+        self.runs.append(kw)
+
+
+def test_each_call_is_traced_with_purpose_run_id_and_tokens(tmp_path) -> None:
     from pipeline.logging_setup import bind_run_id
 
-    t = Transport(reply('{"answer": "a", "confidence": 0.9}'), reply("plain"))
-    gw = gateway(t, tmp_path, tracer=object())
+    answer = reply('{"answer": "a", "confidence": 0.9}')
+    answer.usage = SimpleNamespace(prompt_tokens=120, completion_tokens=30, total_tokens=150)
+    tracer = RecordingTracer()
+    gw = gateway(Transport(answer), tmp_path, tracer=tracer)
     with bind_run_id("aiops-pipeline-1234"):
         gw.generate_structured("q", Answer, purpose="one_shot")
-    meta = t.requests[0]["metadata"]
-    assert meta["run_name"] == "one_shot"
-    assert meta["tags"] == ["incident-copilot", "one_shot", "aiops-pipeline-1234"]
-    assert "run_id" not in meta  # LangSmith reads that key as its own UUID
-    untraced = Transport(reply("x"))
-    gateway(untraced, tmp_path / "u").chat([ChatMessage(role="user", content="hi")], [])
-    assert "metadata" not in untraced.requests[0]
+    [run] = tracer.runs
+    assert run["name"] == "one_shot"
+    assert run["tags"] == ["incident-copilot", "one_shot", "aiops-pipeline-1234"]
+    assert run["usage"]["total_tokens"] == 150
+    assert run["messages"] and run["model"] == "gemini/test-lite"
+
+
+def test_langsmith_tracer_posts_one_run_and_never_raises() -> None:
+    import httpx
+    import respx
+
+    from pipeline.llm.tracing import LangSmithTracer
+
+    now = datetime(2026, 12, 28, 12, 0, 0)
+    kw = dict(
+        name="one_shot",
+        model="gemini/test-lite",
+        messages=[{"role": "user", "content": "q"}],
+        output={"content": "a"},
+        started=now,
+        ended=now,
+        tags=["incident-copilot"],
+        metadata={"copilot_run_id": "r"},
+    )
+    with respx.mock:
+        route = respx.post("https://aws.api.smith.langchain.com/runs/batch").mock(
+            return_value=httpx.Response(202)
+        )
+        t = LangSmithTracer("k", "incident-copilot", "https://aws.api.smith.langchain.com/")
+        t.record(**kw)
+        body = json.loads(route.calls[0].request.content)["post"][0]
+        assert route.calls[0].request.headers["x-api-key"] == "k"
+        assert body["session_name"] == "incident-copilot" and body["run_type"] == "llm"
+        assert body["dotted_order"].endswith(body["id"]) and body["trace_id"] == body["id"]
+        assert t.sent == 1
+        route.mock(side_effect=httpx.ConnectError("down"))
+        t.record(**kw)  # a LangSmith outage must not fail the diagnosis
+        assert t.sent == 1

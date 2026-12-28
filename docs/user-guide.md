@@ -60,7 +60,7 @@ with a placeholder. The ones that change behaviour:
 | `DRAFT_PR_ENABLED`, `PR_CONFIDENCE_THRESHOLD` | | the draft-PR gate |
 | `NOTIFIER` | `console` \| `slack` \| `discord` | with `SLACK_WEBHOOK_URL` / `DISCORD_WEBHOOK_URL` |
 | `API_TOKEN` | generated | bearer token for the copilot API |
-| `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | optional | trace every LLM call to LangSmith (free Developer plan); empty = off |
+| `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_WORKSPACE_ID` | optional | trace every LLM call to LangSmith (free Developer plan); empty key = off. Set `LANGSMITH_ENDPOINT` to your account's region API (shown in LangSmith's settings) when it is not the default host |
 
 The SeaweedFS identity `copilot` / `copilot-secret` is local-only and not a secret.
 

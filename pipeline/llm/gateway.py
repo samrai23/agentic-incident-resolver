@@ -23,12 +23,14 @@ import random
 import re
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
 from pipeline.llm.budget import BudgetExhausted, BudgetGuard, LLMError
 from pipeline.llm.cache import DiskCache, cache_key
+from pipeline.llm.tracing import Tracer, tracer_from_settings
 from pipeline.logging_setup import current_run_id
 from pipeline.settings import Settings
 
@@ -184,7 +186,7 @@ class LiteLLMGateway:
         max_retries: int = 4,
         completion: Callable[..., Any] | None = None,
         sleep: Callable[[float], None] = time.sleep,
-        tracer: Any | None = None,
+        tracer: Tracer | None = None,
     ) -> None:
         self.model = model
         self.strong_model = strong_model or None
@@ -197,7 +199,7 @@ class LiteLLMGateway:
         self.sleep = sleep
         self.calls = 0
         self.models_used: list[str] = []
-        self.tracer = tracer  # a LiteLLM callback (LangSmith) or None
+        self.tracer = tracer  # LangSmith, or None (off)
 
     # ------------------------------------------------------------------ transport
     def _litellm(self) -> Any:
@@ -209,9 +211,6 @@ class LiteLLMGateway:
 
         litellm.telemetry = False
         litellm.suppress_debug_info = True
-        tracer = getattr(self, "tracer", None)
-        if tracer is not None and tracer not in litellm.callbacks:
-            litellm.callbacks.append(tracer)
         return litellm
 
     def _retryable(self) -> tuple[type[BaseException], ...]:
@@ -257,13 +256,12 @@ class LiteLLMGateway:
             kwargs["tools"] = tools
             if tool_choice:
                 kwargs["tool_choice"] = tool_choice
-        if self.tracer is not None:
-            kwargs["metadata"] = trace_metadata(purpose)
         for attempt in range(self.max_retries + 1):
             if self.guard is not None:
                 self.guard.acquire(model)
             self.calls += 1
             started = time.monotonic()
+            started_at = datetime.now(timezone.utc)
             try:
                 response = completion(**kwargs)
             except retryable as exc:
@@ -308,6 +306,24 @@ class LiteLLMGateway:
                 "model": model,
             }
             self.models_used.append(model)
+            if self.tracer is not None:
+                usage = getattr(response, "usage", None)
+                meta = trace_metadata(purpose)
+                self.tracer.record(
+                    name=meta["run_name"],
+                    model=model,
+                    messages=messages,
+                    output={k: data[k] for k in ("content", "tool_calls")},
+                    started=started_at,
+                    ended=datetime.now(timezone.utc),
+                    tags=meta["tags"],
+                    metadata={"copilot_run_id": meta["copilot_run_id"], "purpose": purpose},
+                    usage={
+                        "input_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                        "output_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                        "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
+                    },
+                )
             log.info(
                 "llm call",
                 extra={
@@ -526,34 +542,13 @@ class UnconfiguredGateway:
 
 def trace_metadata(purpose: str) -> dict[str, Any]:
     """What a trace carries besides the request: the step's purpose and the triage run,
-    so one incident's calls can be filtered together. `run_id` is not used as the
-    LangSmith key, because LangSmith expects a UUID there."""
+    so one incident's calls can be filtered together."""
     run = current_run_id()
     return {
         "run_name": purpose,
         "tags": [t for t in ("incident-copilot", purpose, run) if t],
         "copilot_run_id": run or "",
     }
-
-
-def langsmith_tracer(s: Settings) -> Any | None:
-    """LiteLLM's LangSmith logger, sending each call as soon as it finishes.
-
-    Step pods live for seconds, so the logger's default batching would drop traces
-    when the process exits; a batch size of 1 sends one request per call.
-    """
-    key = s.langsmith_api_key.get_secret_value()
-    if not key:
-        return None
-    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-    os.environ["LITELLM_MODE"] = "PRODUCTION"
-    from litellm.integrations.langsmith import LangsmithLogger
-
-    project = s.langsmith_project or "incident-copilot"
-    tracer = LangsmithLogger(langsmith_api_key=key, langsmith_project=project)
-    tracer.batch_size = 1
-    log.info("llm tracing on", extra={"backend": "langsmith", "project": project})
-    return tracer
 
 
 def gateway_from_settings(s: Settings) -> LiteLLMGateway | UnconfiguredGateway:
@@ -569,5 +564,5 @@ def gateway_from_settings(s: Settings) -> LiteLLMGateway | UnconfiguredGateway:
         cache=DiskCache(s.llm_cache_dir) if s.llm_cache_enabled else None,
         timeout_s=s.llm_timeout_s,
         max_retries=s.llm_max_retries,
-        tracer=langsmith_tracer(s),
+        tracer=tracer_from_settings(s),
     )

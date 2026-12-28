@@ -98,6 +98,8 @@ class Settings(BaseModel):
     # Optional LLM tracing to LangSmith (free Developer plan). Off while the key is empty.
     langsmith_api_key: SecretStr = SecretStr("")
     langsmith_project: str = "incident-copilot"
+    langsmith_endpoint: str = ""  # region API, e.g. https://aws.api.smith.langchain.com
+    langsmith_workspace_id: str = ""  # needed by org-scoped (Tracing Only / service) keys
     holmes_bin: str = "holmes"  # the image sets HOLMES_BIN=/opt/holmes/bin/holmes
     code_window_lines: int = Field(default=60, ge=10, le=400)  # +/- lines around a frame
     deploy_lookback_days: int = Field(default=7, ge=1, le=90)  # when no successful run is known

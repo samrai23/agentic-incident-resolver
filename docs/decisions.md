@@ -780,7 +780,7 @@ latency and tool calls, but not the prompt, the answer or the tokens, and spread
 many pods. A demo, or debugging a wrong diagnosis, needs one screen per incident.
 
 **Options.**
-1. **LangSmith** (chosen). LiteLLM ships the integration, so it needs no new dependency.
+1. **LangSmith** (chosen). Plain HTTP ingest, so no new dependency.
    The free Developer plan has 5,000 traces a month, one seat, and stops at the cap until a
    card is added, so it cannot bill by surprise.
 2. Langfuse Cloud. A larger free tier, but LiteLLM's integration needs the Langfuse SDK
@@ -788,14 +788,23 @@ many pods. A demo, or debugging a wrong diagnosis, needs one screen per incident
 3. Self-hosted Langfuse or Phoenix in the cluster. No external service, but more memory
    on a laptop-sized cluster and one more thing to run.
 
-**Decision.** The gateway registers LiteLLM's `LangsmithLogger` only when
-`LANGSMITH_API_KEY` is set. Without it nothing changes, and no test needs the key.
-- **Grouping:** each call is named after its purpose (`one_shot`, `react`, `normalise`)
-  and tagged with the triage run id, so one incident's calls filter together.
-- **Sending:** the logger's batch size is 1, because step pods exit within seconds and a
-  batched trace would be lost.
-- **Delivery:** the key reaches the cluster through the same rendered Secret as the
-  Gemini key.
+**Decision.** `pipeline/llm/tracing.py` holds a small synchronous tracer behind a
+`Tracer` protocol (a fake in tests). It is active only when `LANGSMITH_API_KEY` is set.
+- **Sending:** after each model call the gateway makes one POST to
+  `<LANGSMITH_ENDPOINT>/runs/batch`, with prompt, answer, tokens and latency.
+- **Grouping:** the run is named after its purpose (`one_shot`, `react`, `normalise`) and
+  tagged with the triage run id.
+- **Failure:** a refused or failed trace logs a warning and never fails the call.
+
+**What the first attempt taught.** LiteLLM's built-in LangSmith logger uploads from a
+background thread with an asyncio client. In the step pods it failed with "no current
+event loop". Batched, it would also lose traces when the pod exits seconds after its last
+call. Two account details also mattered:
+- LangSmith accounts live in a region. This one answers on
+  `aws.api.smith.langchain.com`, and every other host returns 403 for it, so the endpoint
+  is a setting.
+- A Tracing Only key is org-scoped and needs a workspace id (`LANGSMITH_WORKSPACE_ID`,
+  supported). A personal access token does not.
 
 **Security.** A trace holds the prompt and the answer. Prompts are built from an
 allow-list of evidence fields (ADR-15) and never contain the repository owner or
