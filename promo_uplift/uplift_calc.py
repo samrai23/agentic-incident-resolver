@@ -11,6 +11,8 @@ STEP = "uplift-calc"
 
 
 def uplift_pct(promo_sales: float, baseline_sales: float) -> float:
+    if baseline_sales == 0.0:
+        return float("nan")
     return (promo_sales - baseline_sales) / baseline_sales * 100.0
 
 
