@@ -21,6 +21,7 @@ import json
 import logging
 import threading
 import time
+from typing import Literal
 
 import numpy as np
 
@@ -40,6 +41,9 @@ from pipeline.models import HistoricalIncident, KbManifest
 log = logging.getLogger(__name__)
 
 RRF_K = 60
+
+
+SearchMode = Literal["hybrid", "dense", "bm25"]
 
 
 class IndexModelMismatch(RuntimeError):
@@ -130,8 +134,12 @@ class Retriever:
         *,
         pipeline: str | None = None,
         candidates: int = 50,
+        mode: SearchMode = "hybrid",
     ) -> list[HistoricalIncident]:
-        """Top-k incidents for a (raw or normalised) query text, best first."""
+        """Top-k incidents for a (raw or normalised) query text, best first.
+
+        `mode` "hybrid" (the default, used by the copilot) fuses both rankings with RRF;
+        "dense" and "bm25" rank by one side only. The evaluation compares the three."""
         if not self.rows or not query.strip():
             return []
         allowed = [i for i, r in enumerate(self.rows) if pipeline is None or r.pipeline == pipeline]
@@ -159,18 +167,29 @@ class Retriever:
             hits.sort(key=lambda i: -scores[i])
             sparse_rank = {i: r + 1 for r, i in enumerate(hits[:candidates])}
 
+        sides = {
+            "hybrid": (dense_rank, sparse_rank),
+            "dense": (dense_rank,),
+            "bm25": (sparse_rank,),
+        }
         fused: dict[int, float] = {}
-        for ranks in (dense_rank, sparse_rank):
+        for ranks in sides[mode]:
             for i, rank in ranks.items():
                 fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + rank)
         order = sorted(fused, key=lambda i: (-fused[i], -cosine.get(i, 0.0), self.rows[i].inc_id))
         return [self._hit(i, cosine, fused, dense_rank, sparse_rank) for i in order[:k]]
 
     def search_failure(
-        self, pipeline: str | None, failed_step: str | None, error_signature: str, k: int = 5
+        self,
+        pipeline: str | None,
+        failed_step: str | None,
+        error_signature: str,
+        k: int = 5,
+        *,
+        mode: SearchMode = "hybrid",
     ) -> list[HistoricalIncident]:
         """Search with the query side of the document format."""
-        return self.search(query_text(pipeline, failed_step, error_signature), k)
+        return self.search(query_text(pipeline, failed_step, error_signature), k, mode=mode)
 
     def get(self, inc_id: str) -> IndexRow | None:
         return next((r for r in self.rows if r.inc_id == inc_id), None)

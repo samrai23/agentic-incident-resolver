@@ -27,13 +27,20 @@ from pipeline.models import (
 )
 
 CATEGORY_GUIDE = """\
-- data_issue: the input data is wrong, incomplete or late (gaps, nulls, invalid values)
+Classify by how the step failed and by what fix would make the run pass; put what \
+triggered it in the root cause.
+- data_issue: the input data is wrong, incomplete or late (gaps, nulls, duplicates, \
+values outside the contract); correcting the data fixes the run
 - schema_change: an input's columns or types changed under the pipeline
-- resource_limits: the step ran out of memory/CPU or hit a quota
-- code_defect: the pipeline code is wrong for inputs it should handle, or a code change broke it
+- resource_limits: the step was killed for exceeding its own memory/CPU limits \
+(OOMKilled, exit 137), even when unusually large input caused it
+- code_defect: the pipeline code fails on input it should handle (a legitimate edge \
+case, such as a new entity with no history or a zero value), or a code change broke it; \
+changing the code fixes the run
 - dependency_outage: a service the step calls was down, slow or erroring
 - access_permissions: credentials, permissions or authentication failed
-- platform_infra: the platform failed (scheduling, image pull, node, storage)
+- platform_infra: the platform could not run the step (scheduling, a namespace quota \
+refusing the pod, image pull, node, storage)
 - unknown: the evidence does not support any category"""
 
 SYSTEM = """\

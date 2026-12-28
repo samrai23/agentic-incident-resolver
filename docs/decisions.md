@@ -662,3 +662,112 @@ archived logs with `failed_at`.
 writes need a bearer token, generated into `.env` by `render_k8s.py`. It is ClusterIP
 only; `make api-ui` port-forwards it to 127.0.0.1.
 
+
+## ADR-37: How the evaluation measures, and what it keeps from the copilot
+**Status:** accepted (phase 7)
+
+The spec asks for a held-out 20% of the history, the live runs, hit@3 for three retrieval
+modes, and a threshold sweep. Three problems showed up in the first runs.
+
+- **One 20% split was too small.** Only 7 of 21 held-out incidents had readable logs:
+  older ones are past the 240-day log retention, and image-pull failures never write a log.
+- **A stratified split cannot calibrate the router.** Every held-out pattern is also in the
+  index, so similarities were high everywhere and every threshold from 0.50 to 0.85 looked
+  the same.
+- **Joining live runs on the copilot's own parse of the alert scores the parser with
+  itself.** A run whose alert it failed to parse would drop out of the set.
+
+**Decision.**
+
+- **Offline set: 5-fold cross-validation**, stratified by root-cause pattern. Each fold
+  still holds 20% out, and every incident is tested once.
+- **Leave-pattern-out set** for the calibration: each pattern in turn is removed from the
+  index and its incidents replayed. They stand for failures the knowledge base has never
+  seen. The sweep uses known and unseen incidents together, and the report gives the share
+  of unseen ones sent to the novel path.
+- **Recommended threshold:** among thresholds whose one-shot accuracy meets the target
+  (90%, at least 3 cases) there and at every higher threshold, the one with the highest
+  one-shot rate; on a tie, the highest such threshold.
+- **Live set:** each injection is joined with the first triage run that reached a diagnosis
+  on the same pipeline within an hour. The harness reads the pipeline from the alert title
+  with its own pattern, and resubmitted runs are scored once.
+- **Alert-parse accuracy** is scored against what the alert text holds. When the alert does
+  not name the workflow, the right answer is "none", not a guess.
+
+**Isolation.** Ground truth (`ground_truth.csv`, `injected.jsonl`, the scenario catalogue)
+is read only under `eval/`. A unit test fails if anything in `pipeline/` imports it. The
+replay runs the copilot's own modules, and the LLM goes through the same gateway, budget
+guard and disk cache. Nothing in the report is entered by hand.
+
+**Trade-offs.** The offline replay runs ReAct, not HolmesGPT (Holmes needs the cluster's
+MCP endpoints and its own runtime), so the novel path's offline numbers describe the
+fallback. The live set covers HolmesGPT. Live runs span phases 5 to 7, so earlier runs used
+earlier prompts and an earlier index; the report says so next to the numbers.
+
+## ADR-38: Categories are decided by how the step failed
+**Status:** accepted (phase 7)
+
+The first evaluation found every live OOM run labelled `data_issue`. The model's
+explanation was right (a duplicated SKU feed grew `sku_catalog` to 300,000 rows), but the
+team's history files these incidents as Resource Limits, because the fix is about memory.
+The category guide gave two overlapping definitions and no rule between them.
+
+**Decision.** The guide now says: classify by how the step failed, and name what triggered
+it in the root cause. `resource_limits` covers a step killed for exceeding memory/CPU
+(OOMKilled, exit 137) "even when unusually large input caused it"; `data_issue` is input
+that is wrong "and a check or calculation failed on it". The definitions are generic and
+name no scenario. The next report measures whether the change helped.
+
+**Second overlap (same evaluation).** The guide also put "hit a quota" under
+`resource_limits`, while the history files a namespace quota that refuses the pod under
+Platform/Infra: the step never ran, so it could not exceed its own limits. Every quota
+failure in the offline replay was answered `resource_limits`. `resource_limits` now means
+the step's *own* memory/CPU limits, and `platform_infra` names "a namespace quota refusing
+the pod".
+
+**Third overlap (first real round, 2026-12-28).** A zero sales baseline for a new store made
+`uplift-calc` divide by zero. The copilot answered `data_issue`, so the PR gate (code
+defects only) opened no PR, although the history files this pattern as a Code Defect fixed
+in code. Both readings fit "the input is unusual and a calculation failed on it". The guide
+now adds a second test, what fix makes the run pass: `data_issue` when correcting the data
+does, `code_defect` when the code fails on input it should handle ("a legitimate edge
+case, such as a new entity with no history or a zero value"). The example is generic; it
+names no pipeline or scenario. The trade-off: a borderline case can now lean towards
+`code_defect`, which can open a draft PR. The PR is a draft on a branch, never merged, so a
+wrong lean costs a reviewer's minute, while the wrong lean the other way hid a real bug.
+
+## ADR-39: Read the ServiceNow journal through the incident when the journal table is filtered
+**Status:** accepted (phase 7)
+
+The first real round failed six of seven checks that the copilot's note is on the incident.
+The note was there (the ServiceNow UI shows it), but the integration user read nothing back:
+
+- `sys_journal_field` answered **200 with an empty list**, not 403. The table's read ACL
+  filters every row for this user, and ServiceNow reports filtered rows as "no rows".
+- `incident.work_notes` with `sysparm_display_value=false` is always empty: journal
+  fields keep no value on the record itself.
+- The same incident read with `sysparm_display_value=true` returns
+  `comments_and_work_notes` as rendered text, one "`<time> - <user> (Work notes)`" header
+  per entry.
+
+The client only treated 403 as "no access", so an empty list looked like "no notes". The
+test failure was the visible part. The hidden part was worse: the real-mode KB exporter
+would have exported every resolved PDI incident without the person's `RCA:` note, and
+the knowledge base would silently learn nothing from real resolutions.
+
+**Options.**
+1. Grant the integration user `sys_journal_field` read (role or ACL change). This is the
+   cleanest data, but it depends on instance admin work the code cannot verify, and it fails
+   the same way again on the next instance.
+2. Always read the display text and drop `sys_journal_field`. One request per incident, but
+   it loses the structured `element` field (work note vs comment) where it is available.
+3. **Chosen:** try `sys_journal_field` first; when it returns nothing, read the incident's
+   `comments_and_work_notes` display value (`get_journal_text`). If that is empty too, fall
+   back to the `work_notes` field.
+
+**Why this is safe.** The display text has the same header format the PDF export uses,
+so the parser that extracts `RCA:` lines needs no change. A unit test feeds it an
+incident whose journal holds both a person's `RCA:` and the copilot's `[AI-SUGGESTION]`,
+and checks that the person's text wins. The fallback uses the same incident read
+permission the copilot already has. No new role is needed. The cost is one extra GET per
+exported incident whose journal table is filtered, about 30 a week at this volume.

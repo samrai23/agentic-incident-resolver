@@ -161,7 +161,7 @@ class Settings(BaseModel):
     kb_export_weeks: int = Field(default=2, ge=1, le=520)  # weekly run; 1 week of overlap
     kb_backfill_weeks: int = Field(default=156, ge=1, le=520)  # first build: whole history
     kb_reload_interval_s: float = Field(default=30.0, ge=0)  # manifest check interval
-    router_threshold: float = 0.75
+    router_threshold: float = 0.9  # from reports/eval_2026-12-28.md
 
     # GitHub (phase 5)
     github_personal_access_token: SecretStr = SecretStr("")

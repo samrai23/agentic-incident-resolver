@@ -26,7 +26,7 @@ SCENARIO  ?=
         setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver \
         history-logs kb-refresh kb-local verify-phase4 \
         mcp-forward code-bootstrap holmes-venv holmes-toolsets investigate verify-phase5 \
-        api api-ui verify-phase6
+        api api-ui verify-phase6 golden eval-dry eval
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -187,6 +187,15 @@ api-ui: ## Port-forward the in-cluster copilot API to http://localhost:8000/docs
 
 verify-phase6: $(VENV_PY) ## Phase 6 acceptance: archive, note, ticket, notify, gated draft PRs, API
 	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase6_publish.py -v -s
+
+golden: $(VENV_PY) ## Rebuild the golden sets (offline folds + live runs joined from S3)
+	$(PY) -m eval.build_golden_set
+
+eval-dry: $(VENV_PY) ## Evaluation cost estimate: upper bound on LLM calls, none made
+	$(PY) -m eval.run_eval --dry-run
+
+eval: $(VENV_PY) ## Evaluation -> reports/eval_<date>.md + .json (real LLM, cached; LIMIT=N optional)
+	$(PY) -m eval.run_eval --refresh-golden $(if $(LIMIT),--limit $(LIMIT),)
 
 clean: ## Remove generated data and caches (keeps .venv and the cluster)
 	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache

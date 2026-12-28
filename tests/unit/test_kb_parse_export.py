@@ -13,7 +13,13 @@ from starlette.testclient import TestClient
 from mocks.servicenow_mock.app import create_app
 from pipeline.clients.servicenow import HttpServiceNowClient
 from pipeline.knowledge.columns import EXPORT_COLUMNS, JUNK_CLOSE_CODES
-from pipeline.knowledge.export import MockExporter, TableApiExporter, parse_csv, row_from_incident
+from pipeline.knowledge.export import (
+    MockExporter,
+    TableApiExporter,
+    journal_text,
+    parse_csv,
+    row_from_incident,
+)
 from pipeline.knowledge.normalise import normalise, tokens
 from pipeline.knowledge.pdf_parser import (
     ParseStats,
@@ -275,7 +281,8 @@ def test_row_falls_back_to_the_work_notes_field_without_journal_access() -> None
     assert row["Comments and Work notes"] == "journal text"
     assert row["Steps taken to resolve the issue"] == "cn"
     entries = [SNJournalEntry(element="comments", value="hi", sys_created_on="t")]
-    assert "(Additional comments)" in row_from_incident(inc, entries)["Comments and Work notes"]
+    text = journal_text(entries)
+    assert "(Additional comments)" in row_from_incident(inc, text)["Comments and Work notes"]
 
 
 @respx.mock
@@ -284,3 +291,51 @@ def test_journal_403_means_no_access_not_failure() -> None:
     respx.get(f"{base}/api/now/table/sys_journal_field").mock(return_value=httpx.Response(403))
     client = HttpServiceNowClient(base, "u", "p")
     assert client.get_journal("abc") is None
+
+
+@respx.mock
+def test_an_acl_filtered_journal_falls_back_to_the_incidents_display_text() -> None:
+    """Seen on a real developer instance: sys_journal_field answers 200 with no rows for
+    an integration user, and `work_notes` reads back empty, yet the person's RCA is in
+    the incident's display value. Without the fallback the export would lose it."""
+    base = "https://dev000.service-now.com"
+    row = {
+        "sys_id": "s1",
+        "number": "INC0010007",
+        "short_description": "promo-uplift-ab12c in pl-urbancart-ns failed for team : x",
+        "state": "6",
+        "severity": "2",
+        "close_code": "Solved (Permanently)",
+        "close_notes": "re-ran",
+        "work_notes": "",
+        "sys_created_on": "2026-12-28 09:00:00",
+        "sys_updated_on": "2026-12-28 10:05:00",
+    }
+    respx.get(f"{base}/api/now/table/incident").mock(
+        return_value=httpx.Response(200, json={"result": [row]})
+    )
+    respx.get(f"{base}/api/now/table/sys_journal_field").mock(
+        return_value=httpx.Response(200, json={"result": []})
+    )
+    shown = (
+        "2026-12-28 10:00:00 - Jane Doe (Work notes)\nRCA: zero baseline for a new store\n\n"
+        "2026-12-28 09:00:00 - Copilot Integration (Work notes)\n[AI-SUGGESTION] guess"
+    )
+    display = respx.get(f"{base}/api/now/table/incident/s1").mock(
+        return_value=httpx.Response(200, json={"result": {"comments_and_work_notes": shown}})
+    )
+    client = HttpServiceNowClient(base, "u", "p")
+    client.policy = client.policy.__class__(attempts=1)
+    [out] = TableApiExporter(client).export(weeks=1)
+    assert display.calls[0].request.url.params["sysparm_display_value"] == "true"
+    assert out["Comments and Work notes"] == shown
+    [inc] = records_to_incidents([out])
+    assert inc.rca == "zero baseline for a new store"  # the person's, not the copilot's
+    assert "AI-SUGGESTION" not in inc.work_notes
+
+
+@respx.mock
+def test_journal_text_is_empty_when_the_incident_is_not_readable() -> None:
+    base = "https://dev000.service-now.com"
+    respx.get(f"{base}/api/now/table/incident/s9").mock(return_value=httpx.Response(403))
+    assert HttpServiceNowClient(base, "u", "p").get_journal_text("s9") == ""

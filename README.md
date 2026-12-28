@@ -30,7 +30,7 @@ are **synthetic**.
 | 4. Knowledge base | weekly ServiceNow PDF → parse → enrich (archived logs, same collector) → hybrid index (bge-small/FAISS + BM25, RRF), kb-refresh CronWorkflow, incident-history MCP, batch notebooks | **done**: 317 unit tests green; `make verify-phase4` 4/4 on kind (2026-12-13): index built from the 17-page PDF (120 records, 108 continuation rows merged, 15 junk dropped, 37 enriched from logs); rerun incremental with no rebuild; the history MCP's top hit is the right scenario for all 7 captured failures. Phases 1 (8/8), 2 (3/3) and 3 (13/13) re-verified |
 | 5. Investigation | LLM gateway (LiteLLM → Gemini, shared budget guard), rag-retrieve + score-route steps, one-shot diagnosis with the failing code from the `pipelines` branch (GitHub MCP), HolmesGPT over our MCP servers + in-process `pipeline_code` server, LangGraph ReAct fallback, merger guardrails | **done**: 400 unit tests green; `make verify-phase5` 9/9 on kind (2026-12-16) with real Gemini calls: Argo lint passes for both templates; every scenario routed, branch shown in the Argo UI, diagnosis names the right step from the evidence; 6 known patterns one-shot (one diagnosis call each, plus retries when Gemini answered 503), `bad_deploy` correlated to its commit and verified by HolmesGPT with MCP tools. Regressions: phases 2 (3/3) and 4 (4/4) on 2026-12-16; phases 1 (8/8) and 3 (13/13) before the last credential and retry changes. One failure also ran end to end on real New Relic and ServiceNow through the poller (2026-12-16); the webhook tunnel is still to be shown |
 | 6. Publish + feedback | merge-fanout step: S3 investigation archive with an idempotency ledger, ticket (GitHub Issues; Jira optional), gated draft PR into `pipelines` through a separate write-only GitHub MCP server, ServiceNow work note + suggested RCA through a ServiceNow MCP server, Slack/Discord/console notifier; feedback loop into kb-refresh; FastAPI service (manual triage, runs, health) | **done**: 461 unit tests green; `make verify-phase6` 8/8 on kind (2026-12-21) with real Gemini and real GitHub: `zero_baseline` and `bad_deploy` each got an issue and a draft PR, `missing_dates` an issue with the PR refused by the gate (`data_issue`); a resubmitted run reused its issue and PR; ITSM note marked `[AI-SUGGESTION]`; the writers are unreachable from other pods (NetworkPolicy, proven from inside the cluster); manual triage and `/runs` through the API; a human resolution reached the index on the next kb-refresh while the copilot's note did not. Earlier runs the same day showed a Gemini outage degrading to archive + ticket + note with no PR |
-| 7. Eval + docs | golden set, metrics, router calibration, demo | not started |
+| 7. Eval + docs | evaluation harness (`eval/`: golden sets, 5-fold offline replay + never-seen patterns, live scoring, router calibration), real-services acceptance test, architecture / runbook / demo / user / interview guides | **done**: 478 unit tests green; `test_phase7_real.py` 7/7 on real New Relic, ServiceNow PDI, Gemini and GitHub (2026-12-28): every failure got a real INC, the right step and category, a GitHub issue and a marked work note; draft PRs only for the two code defects. Router threshold calibrated 0.75 → 0.90 ([report](reports/eval_2026-12-28.md)) |
 
 ## Architecture
 
@@ -135,7 +135,18 @@ make holmes-venv && make mcp-forward      # laptop: Holmes in its own venv; MCP 
 make holmes-toolsets                      # Holmes's own view: 48 built-ins disabled, only our MCP servers on
 make investigate PAYLOAD=tests/fixtures/sample_inc_payload.json   # the whole copilot on the laptop
 make verify-phase5                        # every scenario -> routed, real LLM diagnosis (~25 min)
+
+# phase 7: evaluation (offline replay + live runs; reads ground truth only here)
+make golden                               # data/eval/golden_offline.jsonl + golden_live.jsonl
+make eval-dry                             # the whole harness without LLM calls (~2 min)
+make eval                                 # real Gemini; writes reports/eval_<date>.md + .json
+RUN_CLUSTER_TESTS=1 pytest tests/integration/test_phase7_real.py   # all 7 failures through real
+                                          # New Relic, ServiceNow PDI, Gemini and GitHub (~40 min)
 ```
+
+Guides: [user guide](docs/user-guide.md) · [runbook](docs/runbook.md) ·
+[demo script](docs/demo.md) · [architecture as built](docs/architecture.md) ·
+[interview guide](docs/interview-guide.md) · [project journal](docs/project-journal.md).
 
 `make cluster-up` generates local mock credentials (webhook secret, mock keys, ITSM
 password) into `.env` on first run. Real New Relic and a ServiceNow developer instance are
@@ -193,8 +204,27 @@ the scenario (unit tests enforce this).
 
 ## Evaluation results
 
-None yet. Accuracy, latency and threshold figures will appear here only once the phase 7
-evaluation harness has produced them, with a link to the report in `reports/`.
+From [reports/eval_2026-12-28.md](reports/eval_2026-12-28.md) (real Gemini, threshold 0.90).
+How it is measured: [ADR-37](docs/decisions.md).
+
+| Metric | Offline replay (5-fold, 37 incidents with logs) | Live, real services (7 injected failures) |
+|---|---|---|
+| Failed-step accuracy | 100% (37/37) | 100% (7/7) |
+| Similar past incident in top 3 (hybrid) | 100% (37/37), MRR 1 | — |
+| Category accuracy of the copilot's answer | 100% (37/37) | 100% (7/7) |
+| Never-seen failure patterns sent to the agent | 100% (37/37) | — |
+| Category accuracy on never-seen patterns | 92% (34/37) | — |
+| PR precision (code defect, right file) | — | 100% (2/2) |
+| Deploy correlation, precision / recall | — | 100% (1/1) / 100% (1/1) |
+| LLM calls per run | — | median 1, p95 3.1 |
+| Alert to published (ticket, note, PR) | — | median 145.6 s, p95 193 s |
+
+The same report scores all 83 live failures since 2026-12-14, across earlier code and
+prompts: category accuracy 84% (70/83), with OOM labelled `data_issue` 8 times before the
+category guide was fixed ([ADR-38](docs/decisions.md)). Calibration: one-shot accuracy is
+91% (53/58) at 0.75 but 100% (33/33) at 0.90, so the router threshold moved to 0.90.
+The live round ran on the poller, not the webhook tunnel, so `parse-inc` includes up to
+a minute of poll interval (median 74.3 s).
 
 ## Repository layout
 
@@ -214,6 +244,8 @@ scripts/             setup_dev_env.sh, build_push_images.sh, deploy_to_gke.sh, f
                      capture_fixtures.py (real failures -> tests/fixtures/argo), setup helpers
 sample-pipelines/    the synthetic client pipelines (source of the pipeline-monorepo)
 mocks/               offline doubles of New Relic and ServiceNow, plus the results-api dependency
+eval/                evaluation harness: golden sets, offline replay, live scoring, report (never imported by pipeline/)
+reports/             committed evaluation reports (the only source of README metrics)
 tests/               unit/, integration/ (RUN_CLUSTER_TESTS=1), fixtures/ (incl. 7 failures captured from the cluster)
 ```
 

@@ -85,7 +85,8 @@ def journal_text(entries: list[SNJournalEntry]) -> str:
     )
 
 
-def row_from_incident(inc: SNIncident, journal: list[SNJournalEntry] | None) -> dict[str, str]:
+def row_from_incident(inc: SNIncident, notes: str | None) -> dict[str, str]:
+    """One export row. `notes` is the journal text; None falls back to `work_notes`."""
     number = inc.number
     if inc.correlation_id.startswith("history-INC"):
         number = inc.correlation_id.removeprefix("history-")  # keep the history's number
@@ -99,7 +100,7 @@ def row_from_incident(inc: SNIncident, journal: list[SNJournalEntry] | None) -> 
         "Updated": inc.sys_updated_on,
         "Created": inc.sys_created_on,
         "Close code": inc.close_code,
-        "Comments and Work notes": journal_text(journal) if journal is not None else inc.work_notes,
+        "Comments and Work notes": notes if notes is not None else inc.work_notes,
         "Steps taken to resolve the issue": inc.u_steps_to_resolve or inc.close_notes,
         "Root Cause Category": CATEGORY_LABELS.get(category, category),
     }
@@ -117,8 +118,15 @@ class TableApiExporter:
             journal = self.client.get_journal(inc.sys_id) if journal_readable else None
             if journal is None and journal_readable:
                 journal_readable = False
-                log.warning("sys_journal_field not readable; using the work_notes field")
-            rows.append(row_from_incident(inc, journal))
+                log.warning("sys_journal_field not readable; using the incident's journal text")
+            # An ACL can also filter the journal table to an empty list; the incident's
+            # display value still holds the person's notes (and their RCA).
+            notes = (
+                journal_text(journal)
+                if journal
+                else (self.client.get_journal_text(inc.sys_id) or None)
+            )
+            rows.append(row_from_incident(inc, notes))
         return rows
 
 

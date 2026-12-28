@@ -210,6 +210,30 @@ class HttpServiceNowClient:
             raise
         return [SNJournalEntry.model_validate(r) for r in body["result"]]
 
+    def get_journal_text(self, sys_id: str) -> str:
+        """The incident's journal as ServiceNow renders it (newest first, one
+        "<time> - <user> (Work notes)" header per entry).
+
+        A user without `sys_journal_field` read often gets an empty list rather than a
+        403: the table's ACL filters every row. The incident's own display value still
+        carries the journal, so this is the fallback when `get_journal` returns nothing.
+        """
+        try:
+            body = self._call(
+                "GET",
+                f"{TABLE}/{_safe_value(sys_id)}",
+                params={
+                    "sysparm_fields": "comments_and_work_notes",
+                    "sysparm_display_value": "true",
+                },
+            )
+        except UpstreamError as exc:
+            if exc.status in (403, 404):
+                return ""
+            raise
+        result = body["result"]
+        return str(result.get("comments_and_work_notes") or "") if isinstance(result, dict) else ""
+
     # ------------------------------------------------------------------ writes
     def create_incident(self, data: SNIncidentCreate) -> SNIncident:
         body = self._call(
