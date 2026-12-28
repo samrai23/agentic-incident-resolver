@@ -1,4 +1,4 @@
-"""One-shot path: one structured LLM call for an incident like ones seen before (12.3)."""
+"""One-shot path: one structured LLM call for an incident like ones seen before."""
 
 from __future__ import annotations
 

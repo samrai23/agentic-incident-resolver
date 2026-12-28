@@ -1,4 +1,4 @@
-"""Run the evaluation and write `reports/eval_<date>.md` + `.json` (BUILD_SPEC section 15).
+"""Run the evaluation and write `reports/eval_<date>.md` + `.json`.
 
     python -m eval.run_eval                 # offline replay (real LLM, cached) + live runs
     python -m eval.run_eval --dry-run       # print the LLM-call estimate and stop

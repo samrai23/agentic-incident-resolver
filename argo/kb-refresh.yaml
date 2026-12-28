@@ -1,4 +1,4 @@
-# kb-refresh (namespace aiops): the weekly knowledge refresh of the v3 design (BUILD_SPEC 4.3).
+# kb-refresh (namespace aiops): the weekly knowledge refresh.
 #
 #   export  ServiceNow resolved incidents -> weekly PDF report      kb/reports/*.pdf
 #   parse   PDF tables -> incidents (continuation rows merged)      kb/data/incidents_raw.parquet

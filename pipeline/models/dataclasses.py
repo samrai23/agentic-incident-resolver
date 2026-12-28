@@ -1,4 +1,4 @@
-"""Data contracts between modules (v3 names; BUILD_SPEC section 6 and 2a).
+"""Data contracts between modules.
 
 Every boundary (step → step, client → caller, mock → client) passes one of these models;
 no raw dicts cross a module boundary.
@@ -67,7 +67,7 @@ Category = Literal[
 
 
 # =========================================================================== core models
-# Names follow the v3 production design (IncidentContext, WorkflowFailure, RCAResponse);
+# Names follow the design (IncidentContext, WorkflowFailure, RCAResponse);
 # they are Pydantic models rather than dataclasses so every boundary is validated.
 class IncidentContext(BaseModel):
     """One incident as the triage pipeline sees it (built by step0 from the webhook)."""
@@ -196,7 +196,7 @@ class KbIncident(BaseModel):
 
 
 class EnrichedIncident(KbIncident):
-    """A `KbIncident` plus what its archived logs say (BUILD_SPEC section 11)."""
+    """A `KbIncident` plus what its archived logs say."""
 
     namespace: str | None
     workflow_run: str | None
@@ -254,7 +254,7 @@ Route = Literal["one_shot", "novel"]
 
 
 class RouteDecision(BaseModel):
-    """Which investigation path runs, and why (stored in rca.json; BUILD_SPEC 12.2)."""
+    """Which investigation path runs, and why (stored in rca.json)."""
 
     path: Route
     similarity: float  # dense cosine of the top hit; 0 with an empty knowledge base

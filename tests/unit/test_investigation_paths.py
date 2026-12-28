@@ -1,5 +1,5 @@
 """Both investigation paths for every scenario, with a fake LLM, fake Holmes, in-process MCP
-servers and a fake code host (BUILD_SPEC 16: graph tests). Also: Holmes -> ReAct fallback,
+servers and a fake code host. Also: Holmes -> ReAct fallback,
 budget exhaustion, call caps, the Holmes CLI runner and the toolbox guardrails."""
 
 from __future__ import annotations

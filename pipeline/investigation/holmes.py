@@ -1,4 +1,4 @@
-"""HolmesGPT runner for the novel path (BUILD_SPEC 12.4).
+"""HolmesGPT runner for the novel path.
 
 HolmesGPT runs as a CLI from its own virtualenv: it pins `mcp==1.30` and an older
 LiteLLM, both incompatible with this project's `mcp` 2.x, so it can't share our

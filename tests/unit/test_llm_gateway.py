@@ -1,4 +1,4 @@
-"""LLM gateway: budget guard, retries, repair, cache, caps (BUILD_SPEC 12.1). No network."""
+"""LLM gateway: budget guard, retries, repair, cache, caps. No network."""
 
 from __future__ import annotations
 
@@ -276,3 +276,27 @@ def test_importing_litellm_never_loads_a_dotenv_file() -> None:
 def test_strip_fences() -> None:
     assert strip_fences('```json\n{"a": 1}\n```') == '{"a": 1}'
     assert strip_fences(' {"a": 1} ') == '{"a": 1}'
+
+
+def test_tracing_is_off_without_a_key_and_sends_each_call_at_once() -> None:
+    from pipeline.llm.gateway import langsmith_tracer
+
+    assert langsmith_tracer(load_settings(env={"LANGSMITH_API_KEY": ""})) is None
+    tracer = langsmith_tracer(load_settings(env={"LANGSMITH_API_KEY": "lsv2_test_key"}))
+    assert tracer is not None and tracer.batch_size == 1  # step pods exit within seconds
+
+
+def test_traced_calls_carry_purpose_and_run_id(tmp_path) -> None:
+    from pipeline.logging_setup import bind_run_id
+
+    t = Transport(reply('{"answer": "a", "confidence": 0.9}'), reply("plain"))
+    gw = gateway(t, tmp_path, tracer=object())
+    with bind_run_id("aiops-pipeline-1234"):
+        gw.generate_structured("q", Answer, purpose="one_shot")
+    meta = t.requests[0]["metadata"]
+    assert meta["run_name"] == "one_shot"
+    assert meta["tags"] == ["incident-copilot", "one_shot", "aiops-pipeline-1234"]
+    assert "run_id" not in meta  # LangSmith reads that key as its own UUID
+    untraced = Transport(reply("x"))
+    gateway(untraced, tmp_path / "u").chat([ChatMessage(role="user", content="hi")], [])
+    assert "metadata" not in untraced.requests[0]

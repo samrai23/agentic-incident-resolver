@@ -11,7 +11,7 @@ in `evidence_refs`; the merger drops anything else:
     code:<path>#L<a>-L<b>         lines of pipeline source
 
 Only fields named here reach a model: never workflow parameters, labels, annotations or
-anything from the fault-injection tooling (BUILD_SPEC 16, leak test).
+anything from the fault-injection tooling.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Code hosts, locate_code and deploy correlation (BUILD_SPEC 12.5)."""
+"""Code hosts, locate_code and deploy correlation."""
 
 from __future__ import annotations
 

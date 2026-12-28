@@ -80,7 +80,7 @@ a minute of latency and NerdGraph load); a dedupe table shared by both (one more
 component to operate).
 
 ## ADR-8: Three-step triage workflow (collect / investigate / publish)
-**Status:** accepted (phase 2 skeleton; steps filled in phases 3–6). Renamed in the v3
+**Status:** accepted (phase 2 skeleton; steps filled in phases 3–6). Renamed in the layout
 alignment (ADR-18): `aiops-incident-pipeline` with `parse-inc → fetch-context →
 investigate → merge-fanout` and artifacts `incident.json → workflow_failure.json →
 rca.json → actions.json`; the reasoning below is unchanged.
@@ -245,17 +245,17 @@ anyone allowed to read Sensors in `aiops`. Production would use EventSource `aut
 
 ---
 
-## ADR-18: v3 layout, names and config (user-approved 2026-12-12)
+## ADR-18: Production layout, names and config
 **Status:** accepted
 
-**Decision.** Follow the v3 production guide's repository layout (`pipeline/`, `argo/`,
+**Decision.** Follow a production repository layout (`pipeline/`, `argo/`,
 `k8s/`, `docker/`, `config/`, `notebooks/`, `mcp_servers/`), model names
 (`IncidentContext`, `WorkflowFailure`, `RCAResponse`), step and resource names, and a
 non-secret `config/config.yaml` (precedence env > `.env` > config.yaml > defaults; unknown
-keys fail). Kept from the original spec where v3 would cost money or lose a property:
+keys fail). Kept where the production layout would cost money or lose a property:
 kind, S3 (SeaweedFS), the free LLM tier, the hybrid index, the human-resolved feedback
 loop, exactly-once naming. Real New Relic and a ServiceNow developer instance are the
-default where free; the mocks stay as offline test doubles. BUILD_SPEC §2a lists every item.
+default where free; the mocks stay as offline test doubles.
 
 ## ADR-19: MCP SDK 2.x, an off-the-shelf Kubernetes MCP server, MCP Inspector as the UI
 **Status:** accepted (phase 3)
@@ -277,7 +277,7 @@ were skipped).
 ## ADR-20: Data-quality probe on crashes and OOM kills; value contracts
 **Status:** accepted (phase 3)
 
-**Context.** BUILD_SPEC 10.1 probes data quality only for Python exceptions. On the real
+**Context.** The original design probed data quality only for Python exceptions. On the real
 captured failures that missed two things: an OOM kill caused by a catalogue far beyond its designed size
 (volume is the classic OOM cause), and a crash caused by values that break a business rule
 (a zero baseline) in a mart read indirectly, through the previous step's work output.
@@ -771,3 +771,34 @@ incident whose journal holds both a person's `RCA:` and the copilot's `[AI-SUGGE
 and checks that the person's text wins. The fallback uses the same incident read
 permission the copilot already has. No new role is needed. The cost is one extra GET per
 exported incident whose journal table is filtered, about 30 a week at this volume.
+
+## ADR-40: LLM tracing through LangSmith, optional and per call
+**Status:** accepted (phase 7)
+
+The LLM calls were visible only as `"llm call"` lines in each step's log: purpose,
+latency and tool calls, but not the prompt, the answer or the tokens, and spread over
+many pods. A demo, or debugging a wrong diagnosis, needs one screen per incident.
+
+**Options.**
+1. **LangSmith** (chosen). LiteLLM ships the integration, so it needs no new dependency.
+   The free Developer plan has 5,000 traces a month, one seat, and stops at the cap until a
+   card is added, so it cannot bill by surprise.
+2. Langfuse Cloud. A larger free tier, but LiteLLM's integration needs the Langfuse SDK
+   at a version our pins don't have.
+3. Self-hosted Langfuse or Phoenix in the cluster. No external service, but more memory
+   on a laptop-sized cluster and one more thing to run.
+
+**Decision.** The gateway registers LiteLLM's `LangsmithLogger` only when
+`LANGSMITH_API_KEY` is set. Without it nothing changes, and no test needs the key.
+- **Grouping:** each call is named after its purpose (`one_shot`, `react`, `normalise`)
+  and tagged with the triage run id, so one incident's calls filter together.
+- **Sending:** the logger's batch size is 1, because step pods exit within seconds and a
+  batched trace would be lost.
+- **Delivery:** the key reaches the cluster through the same rendered Secret as the
+  Gemini key.
+
+**Security.** A trace holds the prompt and the answer. Prompts are built from an
+allow-list of evidence fields (ADR-15) and never contain the repository owner or
+name, keys, or anything outside the synthetic data. LiteLLM redacts API keys from trace
+metadata. HolmesGPT makes its calls through its own LiteLLM in a separate process, so its
+calls are not traced; the step log shows its tool calls.

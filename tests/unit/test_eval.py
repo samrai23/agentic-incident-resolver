@@ -1,4 +1,4 @@
-"""The evaluation harness (BUILD_SPEC section 15): metrics, golden sets, replay, report."""
+"""The evaluation harness: metrics, golden sets, replay, report."""
 
 from __future__ import annotations
 

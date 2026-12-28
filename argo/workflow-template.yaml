@@ -1,4 +1,4 @@
-# aiops-incident-pipeline (namespace aiops): the online path of the v3 design.
+# aiops-incident-pipeline (namespace aiops): the online triage path.
 #
 #   parse-inc      step0   webhook payload -> IncidentContext                incident.json
 #   fetch-context  step1   Argo API / S3 log archive / DQ / deploy correlation  workflow_failure.json

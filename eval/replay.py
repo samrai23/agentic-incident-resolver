@@ -1,4 +1,4 @@
-"""Offline replay (BUILD_SPEC section 15): the held-out history through the copilot's code.
+"""Offline replay: the held-out history through the copilot's code.
 
 No cluster. For each fold, the index is built from the other folds; each held-out
 incident then goes through what the triage steps run:

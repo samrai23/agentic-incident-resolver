@@ -5,7 +5,7 @@
 * the exception line of the last traceback, and the frames under `/code/` (our code);
 * an `error_signature`: what failed and where, normalised so that the same defect on
   another day (other dates, ids, pod hashes) produces the same text;
-* `build_llm_context`: the v3 "WORKFLOW FAILURE CONTEXT" window handed to the LLM.
+* `build_llm_context`: the "WORKFLOW FAILURE CONTEXT" window handed to the LLM.
 
 Pure functions over text; no I/O.
 """
@@ -209,7 +209,7 @@ def build_llm_context(
     lines: list[str],
     window: int = 100,
 ) -> str:
-    """The v3 `_build_llm_context`: header + the lines around the error.
+    """Header + the lines around the error.
 
     With a traceback: `window` lines from its start. Otherwise: the last `window`
     meaningful error lines, or the log tail when there are none (e.g. an OOM kill).

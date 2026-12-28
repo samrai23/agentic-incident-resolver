@@ -1,4 +1,4 @@
-# Non-secret configuration (the v3 `config/config.yaml`). Secrets live only in `.env`.
+# Non-secret configuration. Secrets live only in `.env`.
 #
 # Precedence: process environment > .env > this file > code defaults. Every leaf key is a
 # Settings field (pipeline/settings.py), so any value here can be overridden by the
@@ -15,7 +15,7 @@ storage:
 
 pipeline:
   triage_namespace: aiops
-  router_threshold: 0.9 # calibrated by make eval: reports/eval_2026-12-28.md (was 0.75)
+  router_threshold: 0.9 # calibrated by make eval on 2026-12-28 (was 0.75)
   top_k: 5
   date_window_days: 2 # S3 archive scan: +/- days around the incident
   # Exit-handler steps that report a failure but never cause it.

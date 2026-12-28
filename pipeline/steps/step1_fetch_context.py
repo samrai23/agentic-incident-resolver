@@ -1,4 +1,4 @@
-"""Step 1: fetch the failure context (the v3 `fetch_failure_context`).
+"""Step 1: fetch the failure context.
 
 Input : incident.json (`ParseIncOutput`).
 Output: workflow_failure.json (`FetchContextOutput`): failed nodes, the primary node,

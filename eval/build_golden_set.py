@@ -1,4 +1,4 @@
-"""Build the two golden sets (BUILD_SPEC section 15).
+"""Build the two golden sets.
 
 * **offline**: the synthetic history split into 5 seeded folds, stratified by scenario.
   Each fold holds 20% out of the index while the other 80% is indexed, so every incident

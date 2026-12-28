@@ -1,4 +1,4 @@
-"""Step 5's work, in order (BUILD_SPEC 13):
+"""Step 5's work, in order:
 
 1. archive evidence + diagnosis       (must work: it is also the ledger; else the step fails)
 2. ticket                             Jira -> GitHub Issues -> none, idempotent by label

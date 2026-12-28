@@ -53,7 +53,7 @@ def test_env_example_has_every_spec_variable():
         "PR_CONFIDENCE_THRESHOLD",
     ):
         assert key in env
-    assert env["ROUTER_THRESHOLD"] == "0.9"  # from reports/eval_2026-12-28.md
+    assert env["ROUTER_THRESHOLD"] == "0.9"  # calibrated by make eval on 2026-12-28
     assert env["GEMINI_API_KEY"] == "" and env["GITHUB_PERSONAL_ACCESS_TOKEN"] == ""
 
 

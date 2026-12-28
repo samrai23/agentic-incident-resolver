@@ -30,3 +30,9 @@ k8s/*.rendered.yaml
 Thumbs.db
 .idea/
 .vscode/
+
+# Local-only: build notes, personal guides and generated reports
+CLAUDE.md
+private/
+reports/
+.claude/

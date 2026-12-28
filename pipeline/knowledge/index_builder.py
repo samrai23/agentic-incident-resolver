@@ -1,4 +1,4 @@
-"""Build the hybrid incident index (v3 `rag_index_builder`, BUILD_SPEC 11).
+"""Build the hybrid incident index.
 
 Document text (normalised, see `normalise.py`):
 

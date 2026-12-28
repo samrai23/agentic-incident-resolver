@@ -1,6 +1,6 @@
 """Deploy correlation: what changed in the pipeline's code since it last worked.
 
-BUILD_SPEC 12.5: commits on the deployed branch that touch the failing pipeline's
+Commits on the deployed branch that touch the failing pipeline's
 directory since its last **successful** run (from Argo), up to when the failing run
 started, capped at 10. Without a known successful run the window falls back to
 `deploy_lookback_days` before the failure.

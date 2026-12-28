@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the same platform to GKE Autopilot (v3 target). NOT run as part of this project:
+# Deploy the same platform to GKE Autopilot. NOT run as part of this project:
 # it creates billable Google Cloud resources. Without --yes it only prints the plan.
 #
 #   GCP_PROJECT=my-project GCP_REGION=europe-west2 scripts/deploy_to_gke.sh          # plan

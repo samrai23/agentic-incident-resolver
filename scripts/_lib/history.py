@@ -1,6 +1,6 @@
 """Synthetic two-year incident history: ServiceNow export, ground truth and archived logs.
 
-Design rules (BUILD_SPEC section 8):
+Design rules:
 * deterministic for the same ``seed`` and ``now``;
 * the export and the logs never contain a scenario key (enforced by tests);
 * logs follow the live format ``<ISO ts> <LEVEL> [<step>] <msg>`` and the live S3 key

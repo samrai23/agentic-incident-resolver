@@ -1,4 +1,4 @@
-"""Request budget for a free LLM tier: per model, per minute and per day (BUILD_SPEC 12.1).
+"""Request budget for a free LLM tier: per model, per minute and per day.
 
 A SQLite file holds one row per request made. Every process that calls the model shares
 it (the cluster mounts one volume into every investigation pod), so the budget holds

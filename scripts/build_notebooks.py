@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Generate the v3 notebooks from the cell sources below (notebooks as reviewable code).
+"""Generate the notebooks from the cell sources below (notebooks as reviewable code).
 
     python scripts/build_notebooks.py          # writes notebooks/*.ipynb, batch/*.ipynb
 

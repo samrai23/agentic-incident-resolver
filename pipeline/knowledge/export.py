@@ -1,4 +1,4 @@
-"""Weekly ServiceNow export (BUILD_SPEC 4.3 / 11): resolved incidents -> export rows -> PDF.
+"""Weekly ServiceNow export: resolved incidents -> export rows -> PDF.
 
 Two sources, one row layout (`columns.EXPORT_COLUMNS`):
 

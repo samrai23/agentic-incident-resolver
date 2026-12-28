@@ -1,4 +1,4 @@
-# Logging (the v3 `config/logging.yaml`). Every service writes one JSON object per line
+# Logging. Every service writes one JSON object per line
 # to stdout with `run_id`, `service`, `logger` and `msg` (pipeline/logging_setup.py), so
 # kubectl logs, Argo's archived logs and any log shipper can parse them.
 #

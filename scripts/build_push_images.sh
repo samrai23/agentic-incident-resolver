@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Build the project images and ship them where the cluster can pull them
-# (v3 scripts/build_push_images.sh).
+# Build the project images and ship them where the cluster can pull them.
 #
 #   scripts/build_push_images.sh                       # build + `kind load` (local, default)
 #   REGISTRY=europe-west2-docker.pkg.dev/<project>/aiops TAG=$(git rev-parse --short HEAD) \

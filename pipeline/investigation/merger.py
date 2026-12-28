@@ -1,4 +1,4 @@
-"""Merger: any path's output -> `RCAResponse`, with the guardrails (BUILD_SPEC 12.6).
+"""Merger: any path's output -> `RCAResponse`, with the guardrails.
 
 * sets path, similarity, llm_calls, tool_calls and the similar incidents;
 * clamps confidence: <= 0.5 when no code was read; <= 0.6 when the path was `none` or

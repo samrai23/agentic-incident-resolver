@@ -1,4 +1,4 @@
-"""Score and route: one-shot for known patterns, the novel path otherwise (BUILD_SPEC 12.2).
+"""Score and route: one-shot for known patterns, the novel path otherwise.
 
 similarity = dense cosine of the top retrieved incident (0 with an empty knowledge base).
 

@@ -4,7 +4,7 @@ Searches the title, description, alert annotations and entity names, in that ord
 accepts both title styles in use:
 
     sales-forecast-x7k2p in pl-freshmart-ns failed for team : forecasting   (this project)
-    sales-forecast-x7k2p failed | namespace: pl-freshmart-ns | team: forecasting (v3 sample)
+    sales-forecast-x7k2p failed | namespace: pl-freshmart-ns | team: forecasting
 
 A workflow candidate only counts if it belongs to a known pipeline (config/pipelines.yaml),
 so words that merely look like run names are ignored. It never invents a value: anything

@@ -1,4 +1,4 @@
-"""Build the `WorkflowFailure` for an incident (the v3 `fetch_failure_context`).
+"""Build the `WorkflowFailure` for an incident.
 
 Strategy:
   1. Argo API: the workflow's failed Pod nodes (exit codes, termination reasons, messages).

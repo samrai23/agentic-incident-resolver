@@ -11,3 +11,5 @@ eval
 .env
 .pytest_cache
 .ruff_cache
+private
+CLAUDE.md

@@ -1,4 +1,4 @@
-"""ReAct fallback of the novel path: LangGraph's prebuilt agent over our tools (12.4).
+"""ReAct fallback of the novel path: LangGraph's prebuilt agent over our tools.
 
 The agent's model is `GatewayChatModel`, a LangChain chat model whose every call goes
 through our `LLMGateway`, so the budget guard, retries, cache and the per-investigation

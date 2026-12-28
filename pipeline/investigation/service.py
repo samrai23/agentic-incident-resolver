@@ -4,7 +4,7 @@ The step modules (pipeline/steps/step2…step4b) only read their input artifact,
 the real dependencies from settings and write the output; everything testable is here.
 Every LLM failure mode ends in a valid `RCAResponse`: a spent budget, an unavailable
 provider or an unparseable reply give `source_path="none"` and `needs_human=True`, so a
-triage run never crashes because of the model (BUILD_SPEC 12.1).
+triage run never crashes because of the model.
 """
 
 from __future__ import annotations

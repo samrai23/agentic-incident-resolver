@@ -60,6 +60,7 @@ with a placeholder. The ones that change behaviour:
 | `DRAFT_PR_ENABLED`, `PR_CONFIDENCE_THRESHOLD` | | the draft-PR gate |
 | `NOTIFIER` | `console` \| `slack` \| `discord` | with `SLACK_WEBHOOK_URL` / `DISCORD_WEBHOOK_URL` |
 | `API_TOKEN` | generated | bearer token for the copilot API |
+| `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | optional | trace every LLM call to LangSmith (free Developer plan); empty = off |
 
 The SeaweedFS identity `copilot` / `copilot-secret` is local-only and not a secret.
 
@@ -104,6 +105,9 @@ Run `make urls` to print them all:
 - **Copilot API docs** (`make api-ui`).
 - **S3 (SeaweedFS)** at localhost:8333: the archive, logs and knowledge base, readable with any S3 client.
 - **Mock New Relic and ServiceNow** (localhost:9000 / :9100), in mock mode.
+- **LangSmith** (smith.langchain.com → Tracing → project `incident-copilot`), when
+  `LANGSMITH_API_KEY` is set: every Gemini call with its prompt, answer, tokens and
+  latency. Filter by the tag `aiops-pipeline-<id>` to see one incident's calls.
 
 ## 6. Demo
 

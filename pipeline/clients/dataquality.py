@@ -1,5 +1,4 @@
-"""Data-quality checks over the Parquet marts with DuckDB (the v3 "Data Quality MCP", on
-S3 instead of BigQuery).
+"""Data-quality checks over the Parquet marts on S3, with DuckDB.
 
 Each check reads `s3://<marts_bucket>/<client>/<table>.parquet` (or a local directory in
 tests) and returns a `DataQualityFinding` saying what it saw, so the evidence is

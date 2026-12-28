@@ -26,7 +26,7 @@ SCENARIO  ?=
         setup-newrelic verify-phase2 verify-phase3 mcp-ui fix-apiserver \
         history-logs kb-refresh kb-local verify-phase4 \
         mcp-forward code-bootstrap holmes-venv holmes-toolsets investigate verify-phase5 \
-        api api-ui verify-phase6 golden eval-dry eval
+        api api-ui verify-phase6 golden eval-dry eval verify-phase7
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -196,6 +196,9 @@ eval-dry: $(VENV_PY) ## Evaluation cost estimate: upper bound on LLM calls, none
 
 eval: $(VENV_PY) ## Evaluation -> reports/eval_<date>.md + .json (real LLM, cached; LIMIT=N optional)
 	$(PY) -m eval.run_eval --refresh-golden $(if $(LIMIT),--limit $(LIMIT),)
+
+verify-phase7: $(VENV_PY) ## Phase 7 acceptance: every scenario through real New Relic, ServiceNow, Gemini, GitHub
+	RUN_CLUSTER_TESTS=1 $(PY) -m pytest tests/integration/test_phase7_real.py -v -s
 
 clean: ## Remove generated data and caches (keeps .venv and the cluster)
 	rm -rf data/generated/* data/runs/* data/kb/* .pytest_cache .ruff_cache

@@ -95,6 +95,9 @@ class Settings(BaseModel):
     llm_cache_dir: str = "data/cache/llm"
     llm_state_db: str = "data/cache/llm-budget.sqlite"  # shared budget counter
     react_max_tool_calls: int = Field(default=10, ge=1, le=50)
+    # Optional LLM tracing to LangSmith (free Developer plan). Off while the key is empty.
+    langsmith_api_key: SecretStr = SecretStr("")
+    langsmith_project: str = "incident-copilot"
     holmes_bin: str = "holmes"  # the image sets HOLMES_BIN=/opt/holmes/bin/holmes
     code_window_lines: int = Field(default=60, ge=10, le=400)  # +/- lines around a frame
     deploy_lookback_days: int = Field(default=7, ge=1, le=90)  # when no successful run is known
@@ -161,7 +164,7 @@ class Settings(BaseModel):
     kb_export_weeks: int = Field(default=2, ge=1, le=520)  # weekly run; 1 week of overlap
     kb_backfill_weeks: int = Field(default=156, ge=1, le=520)  # first build: whole history
     kb_reload_interval_s: float = Field(default=30.0, ge=0)  # manifest check interval
-    router_threshold: float = 0.9  # from reports/eval_2026-12-28.md
+    router_threshold: float = 0.9  # calibrated by make eval on 2026-12-28
 
     # GitHub (phase 5)
     github_personal_access_token: SecretStr = SecretStr("")

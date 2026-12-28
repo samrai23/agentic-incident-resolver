@@ -4,7 +4,7 @@
                                        [--log-retention-days 240]
 
 Writes to data/generated/ (or --out):
-  servicenow_export.csv   exactly the ServiceNow export columns (BUILD_SPEC section 8)
+  servicenow_export.csv   exactly the ServiceNow export columns
   ground_truth.csv        evaluation only - never fed to the copilot
   history_logs/           archived step logs at the live S3 key layout
 

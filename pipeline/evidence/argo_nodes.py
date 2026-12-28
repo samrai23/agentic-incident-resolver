@@ -1,6 +1,6 @@
 """Failed steps of a workflow, from the Argo API or rebuilt from the S3 log archive.
 
-Rules (BUILD_SPEC 10.1):
+Rules:
 * failed nodes are `type == Pod` with `phase in {Failed, Error}`; exit code 1 is never
   required (an OOM kill is 137 and has no traceback);
 * `primary` is the **last attempt** of the **first failing step in step order**;

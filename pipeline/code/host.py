@@ -1,6 +1,6 @@
 """Where the deployed pipeline code lives: GitHub (through the GitHub MCP server) or git.
 
-`CodeHost` is the read side the investigation needs (BUILD_SPEC 12.5): read a file at the
+`CodeHost` is the read side the investigation needs: read a file at the
 deployed ref, list the commits that touched a directory, get one commit's files.
 
 * `GitHubMcpCodeHost`: the official GitHub MCP server over streamable HTTP. Tool names

@@ -1,4 +1,4 @@
-"""Static checks of the Kubernetes / Argo manifests against BUILD_SPEC section 8."""
+"""Static checks of the Kubernetes / Argo manifests."""
 
 from __future__ import annotations
 

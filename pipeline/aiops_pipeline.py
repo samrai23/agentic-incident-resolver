@@ -1,4 +1,4 @@
-"""Run the aiops incident pipeline locally, in-process (the v3 `aiops_pipeline.py`).
+"""Run the aiops incident pipeline locally, in-process.
 
 The same steps the WorkflowTemplate runs as separate pods, chained through the same typed
 JSON artifacts, written to `data/runs/<run_id>/`:

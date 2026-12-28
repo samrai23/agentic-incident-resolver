@@ -1,4 +1,4 @@
-"""Router (12.2), merger guardrails (12.6) and prompts, including the leak test (16)."""
+"""Router, merger guardrails and prompts, including the scenario-leak test."""
 
 from __future__ import annotations
 

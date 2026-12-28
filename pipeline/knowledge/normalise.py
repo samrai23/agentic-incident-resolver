@@ -1,4 +1,4 @@
-"""One normaliser for knowledge-base documents **and** queries (BUILD_SPEC section 11).
+"""One normaliser for knowledge-base documents **and** queries.
 
 Two incidents caused by the same defect differ in run names, pod hashes, dates, ids and
 the client they hit. Those tokens carry no meaning for "have we seen this before?" and

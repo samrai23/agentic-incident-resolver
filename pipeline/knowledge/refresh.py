@@ -1,4 +1,4 @@
-"""Weekly knowledge refresh (CronWorkflow `kb-refresh`; BUILD_SPEC 4.3 and 11).
+"""Weekly knowledge refresh (CronWorkflow `kb-refresh`).
 
     export  → kb/reports/servicenow_weekly_report_<date>.pdf
     parse   → kb/data/incidents_raw.parquet     (this export's rows)
@@ -182,7 +182,7 @@ class KnowledgeRefresher:
         return report
 
     def parse(self, run_id: str) -> RefreshReport:
-        """Parse the published PDF (never the CSV: the PDF is the contract, as in v3)."""
+        """Parse the published PDF (never the CSV: the PDF is the contract)."""
         report = self.load_report(run_id)
         data = self.kb.get(report.report_key)
         if data is None:

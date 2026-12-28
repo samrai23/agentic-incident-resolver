@@ -1,4 +1,4 @@
-"""Draft PRs, behind a gate (BUILD_SPEC 13.3). Every condition must hold:
+"""Draft PRs, behind a gate. Every condition must hold:
 
 * category `code_defect`, and confidence >= PR_CONFIDENCE_THRESHOLD;
 * a `code_change` for a `.py` file inside the failing pipeline's directory;

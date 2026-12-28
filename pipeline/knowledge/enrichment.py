@@ -1,4 +1,4 @@
-"""Attach archived evidence to resolved incidents (v3 `inc_enrichment`, BUILD_SPEC 11).
+"""Attach archived evidence to resolved incidents.
 
 For each parsed incident:
 

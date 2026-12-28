@@ -1,4 +1,4 @@
-"""Parse the weekly ServiceNow PDF report back into incidents (v3 `inc_pdf_parser`).
+"""Parse the weekly ServiceNow PDF report back into incidents.
 
 pdfplumber reads the ruled table on every page. The report splits long records over
 several physical rows and page breaks fall anywhere, so:

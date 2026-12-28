@@ -1,7 +1,7 @@
 # Architecture (as built)
 
-This page describes the system that runs today. BUILD_SPEC section 4 is the original design;
-where the build differs (the v3 six-step workflow, separate writer servers, the API), this
+This page describes the system that runs today;
+where the build differs, this
 page wins. Why things are the way they are: [decisions.md](decisions.md).
 
 ## Components
@@ -134,5 +134,5 @@ person's resolution enters the index: notes the copilot wrote are dropped (ADR-1
 
 The harness lives outside `pipeline/` and is the only code that reads ground truth
 (`ground_truth.csv`, `injected.jsonl`, the scenario catalogue). A unit test checks that
-nothing in `pipeline/` imports it. Reports land in `reports/eval_<date>.md`, and the README
+nothing in `pipeline/` imports it. Reports land in `reports/eval_<date>.md` (local, not committed), and the README
 quotes only those.

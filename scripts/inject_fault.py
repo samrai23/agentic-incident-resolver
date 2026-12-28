@@ -1,4 +1,4 @@
-"""Inject one real failure scenario (BUILD_SPEC section 5).
+"""Inject one real failure scenario.
 
 Failures are caused by changing data, infrastructure or code - never by a flag the
 pipeline reads. Every injection starts from the healthy state of what it touches and is

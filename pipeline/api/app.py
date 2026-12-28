@@ -1,4 +1,4 @@
-"""The copilot API (BUILD_SPEC 13.4). HTTP only; the work is in `pipeline.api.service`.
+"""The copilot API. HTTP only; the work is in `pipeline.api.service`.
 
     POST /triage {namespace, workflow}   submit the aiops pipeline for a failed run
     GET  /runs/{run_id}                  the archived evidence, diagnosis and actions

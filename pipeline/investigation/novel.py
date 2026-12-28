@@ -3,7 +3,7 @@
 Budget (`NOVEL_MAX_LLM_CALLS`, default 8) covers the whole path: the investigation gets
 N-1 calls and one is kept for the final call that turns its findings into a structured
 `RCADraft`. If the investigation hits its cap, whatever it found is still normalised and
-the result is flagged for a human (BUILD_SPEC 12.4).
+the result is flagged for a human.
 
 An answer nobody checked is not an investigation: if HolmesGPT answers without using a
 single tool, the ReAct agent gets the calls that are left. If that uses none either, the

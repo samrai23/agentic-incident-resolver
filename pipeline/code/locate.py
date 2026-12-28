@@ -1,4 +1,4 @@
-"""`locate_code`: the pipeline source around the failure (BUILD_SPEC 12.5).
+"""`locate_code`: the pipeline source around the failure.
 
 Stack paths are `/code/<pkg>/<file>.py` inside the pipeline image and the repository holds
 the same tree, so `sales_forecast/feature_builder.py` is both the frame's file (after the
